@@ -6482,7 +6482,7 @@ checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 [[package]]
 name = "ootle-network"
 version = "0.2.1"
-source = "git+https://github.com/tari-project/tari-ootle.git?rev=b7c964c45d0251c89270739ec1ceaffbfb983e59#b7c964c45d0251c89270739ec1ceaffbfb983e59"
+source = "git+https://github.com/tari-project/tari-ootle.git?rev=015986c1e60e7303747b9ddf514d6f5de365bf3e#015986c1e60e7303747b9ddf514d6f5de365bf3e"
 dependencies = [
  "minicbor",
  "serde",
@@ -6492,7 +6492,7 @@ dependencies = [
 [[package]]
 name = "ootle_byte_type"
 version = "0.21.0"
-source = "git+https://github.com/tari-project/tari-ootle.git?rev=b7c964c45d0251c89270739ec1ceaffbfb983e59#b7c964c45d0251c89270739ec1ceaffbfb983e59"
+source = "git+https://github.com/tari-project/tari-ootle.git?rev=015986c1e60e7303747b9ddf514d6f5de365bf3e#015986c1e60e7303747b9ddf514d6f5de365bf3e"
 dependencies = [
  "tari_crypto",
  "tari_template_lib_types",
@@ -6500,8 +6500,8 @@ dependencies = [
 
 [[package]]
 name = "ootle_serde"
-version = "0.7.0"
-source = "git+https://github.com/tari-project/tari-ootle.git?rev=b7c964c45d0251c89270739ec1ceaffbfb983e59#b7c964c45d0251c89270739ec1ceaffbfb983e59"
+version = "0.7.1"
+source = "git+https://github.com/tari-project/tari-ootle.git?rev=015986c1e60e7303747b9ddf514d6f5de365bf3e#015986c1e60e7303747b9ddf514d6f5de365bf3e"
 dependencies = [
  "base64 0.22.1",
  "hex",
@@ -10236,7 +10236,7 @@ dependencies = [
 [[package]]
 name = "tari_bor"
 version = "0.17.3"
-source = "git+https://github.com/tari-project/tari-ootle.git?rev=b7c964c45d0251c89270739ec1ceaffbfb983e59#b7c964c45d0251c89270739ec1ceaffbfb983e59"
+source = "git+https://github.com/tari-project/tari-ootle.git?rev=015986c1e60e7303747b9ddf514d6f5de365bf3e#015986c1e60e7303747b9ddf514d6f5de365bf3e"
 dependencies = [
  "borsh",
  "indexmap 2.14.2",
@@ -10445,8 +10445,8 @@ dependencies = [
 
 [[package]]
 name = "tari_consensus_types"
-version = "0.55.0"
-source = "git+https://github.com/tari-project/tari-ootle.git?rev=b7c964c45d0251c89270739ec1ceaffbfb983e59#b7c964c45d0251c89270739ec1ceaffbfb983e59"
+version = "0.57.0"
+source = "git+https://github.com/tari-project/tari-ootle.git?rev=015986c1e60e7303747b9ddf514d6f5de365bf3e#015986c1e60e7303747b9ddf514d6f5de365bf3e"
 dependencies = [
  "borsh",
  "minicbor",
@@ -10548,8 +10548,8 @@ dependencies = [
 
 [[package]]
 name = "tari_engine_types"
-version = "0.55.0"
-source = "git+https://github.com/tari-project/tari-ootle.git?rev=b7c964c45d0251c89270739ec1ceaffbfb983e59#b7c964c45d0251c89270739ec1ceaffbfb983e59"
+version = "0.57.0"
+source = "git+https://github.com/tari-project/tari-ootle.git?rev=015986c1e60e7303747b9ddf514d6f5de365bf3e#015986c1e60e7303747b9ddf514d6f5de365bf3e"
 dependencies = [
  "blake2 0.10.6",
  "borsh",
@@ -10598,8 +10598,8 @@ dependencies = [
 
 [[package]]
 name = "tari_indexer_client"
-version = "0.56.0"
-source = "git+https://github.com/tari-project/tari-ootle.git?rev=b7c964c45d0251c89270739ec1ceaffbfb983e59#b7c964c45d0251c89270739ec1ceaffbfb983e59"
+version = "0.58.0"
+source = "git+https://github.com/tari-project/tari-ootle.git?rev=015986c1e60e7303747b9ddf514d6f5de365bf3e#015986c1e60e7303747b9ddf514d6f5de365bf3e"
 dependencies = [
  "anyhow",
  "bounded-vec",
@@ -10641,7 +10641,7 @@ dependencies = [
 [[package]]
 name = "tari_jellyfish"
 version = "7.1.1"
-source = "git+https://github.com/tari-project/tari-ootle.git?rev=b7c964c45d0251c89270739ec1ceaffbfb983e59#b7c964c45d0251c89270739ec1ceaffbfb983e59"
+source = "git+https://github.com/tari-project/tari-ootle.git?rev=015986c1e60e7303747b9ddf514d6f5de365bf3e#015986c1e60e7303747b9ddf514d6f5de365bf3e"
 dependencies = [
  "blake2 0.10.6",
  "borsh",
@@ -10714,8 +10714,8 @@ dependencies = [
 
 [[package]]
 name = "tari_ootle_address"
-version = "0.18.0"
-source = "git+https://github.com/tari-project/tari-ootle.git?rev=b7c964c45d0251c89270739ec1ceaffbfb983e59#b7c964c45d0251c89270739ec1ceaffbfb983e59"
+version = "0.18.2"
+source = "git+https://github.com/tari-project/tari-ootle.git?rev=015986c1e60e7303747b9ddf514d6f5de365bf3e#015986c1e60e7303747b9ddf514d6f5de365bf3e"
 dependencies = [
  "bech32",
  "ootle-network",
@@ -10728,8 +10728,8 @@ dependencies = [
 
 [[package]]
 name = "tari_ootle_app_utilities"
-version = "0.55.0"
-source = "git+https://github.com/tari-project/tari-ootle.git?rev=b7c964c45d0251c89270739ec1ceaffbfb983e59#b7c964c45d0251c89270739ec1ceaffbfb983e59"
+version = "0.57.0"
+source = "git+https://github.com/tari-project/tari-ootle.git?rev=015986c1e60e7303747b9ddf514d6f5de365bf3e#015986c1e60e7303747b9ddf514d6f5de365bf3e"
 dependencies = [
  "anyhow",
  "blake2 0.10.6",
@@ -10769,8 +10769,8 @@ dependencies = [
 
 [[package]]
 name = "tari_ootle_common_types"
-version = "0.55.0"
-source = "git+https://github.com/tari-project/tari-ootle.git?rev=b7c964c45d0251c89270739ec1ceaffbfb983e59#b7c964c45d0251c89270739ec1ceaffbfb983e59"
+version = "0.57.0"
+source = "git+https://github.com/tari-project/tari-ootle.git?rev=015986c1e60e7303747b9ddf514d6f5de365bf3e#015986c1e60e7303747b9ddf514d6f5de365bf3e"
 dependencies = [
  "blake2 0.10.6",
  "borsh",
@@ -10797,8 +10797,8 @@ dependencies = [
 
 [[package]]
 name = "tari_ootle_light_client"
-version = "0.9.0"
-source = "git+https://github.com/tari-project/tari-ootle.git?rev=b7c964c45d0251c89270739ec1ceaffbfb983e59#b7c964c45d0251c89270739ec1ceaffbfb983e59"
+version = "0.11.0"
+source = "git+https://github.com/tari-project/tari-ootle.git?rev=015986c1e60e7303747b9ddf514d6f5de365bf3e#015986c1e60e7303747b9ddf514d6f5de365bf3e"
 dependencies = [
  "ootle-network",
  "serde",
@@ -10817,7 +10817,7 @@ dependencies = [
 [[package]]
 name = "tari_ootle_sr25519"
 version = "0.4.0"
-source = "git+https://github.com/tari-project/tari-ootle.git?rev=b7c964c45d0251c89270739ec1ceaffbfb983e59#b7c964c45d0251c89270739ec1ceaffbfb983e59"
+source = "git+https://github.com/tari-project/tari-ootle.git?rev=015986c1e60e7303747b9ddf514d6f5de365bf3e#015986c1e60e7303747b9ddf514d6f5de365bf3e"
 dependencies = [
  "curve25519-dalek 5.0.0",
  "merlin",
@@ -10829,8 +10829,8 @@ dependencies = [
 
 [[package]]
 name = "tari_ootle_storage"
-version = "0.55.0"
-source = "git+https://github.com/tari-project/tari-ootle.git?rev=b7c964c45d0251c89270739ec1ceaffbfb983e59#b7c964c45d0251c89270739ec1ceaffbfb983e59"
+version = "0.57.0"
+source = "git+https://github.com/tari-project/tari-ootle.git?rev=015986c1e60e7303747b9ddf514d6f5de365bf3e#015986c1e60e7303747b9ddf514d6f5de365bf3e"
 dependencies = [
  "anyhow",
  "bitflags 2.10.0",
@@ -10858,8 +10858,8 @@ dependencies = [
 
 [[package]]
 name = "tari_ootle_transaction"
-version = "0.55.0"
-source = "git+https://github.com/tari-project/tari-ootle.git?rev=b7c964c45d0251c89270739ec1ceaffbfb983e59#b7c964c45d0251c89270739ec1ceaffbfb983e59"
+version = "0.57.0"
+source = "git+https://github.com/tari-project/tari-ootle.git?rev=015986c1e60e7303747b9ddf514d6f5de365bf3e#015986c1e60e7303747b9ddf514d6f5de365bf3e"
 dependencies = [
  "borsh",
  "hex",
@@ -10882,8 +10882,8 @@ dependencies = [
 
 [[package]]
 name = "tari_ootle_wallet_crypto"
-version = "0.56.0"
-source = "git+https://github.com/tari-project/tari-ootle.git?rev=b7c964c45d0251c89270739ec1ceaffbfb983e59#b7c964c45d0251c89270739ec1ceaffbfb983e59"
+version = "0.58.0"
+source = "git+https://github.com/tari-project/tari-ootle.git?rev=015986c1e60e7303747b9ddf514d6f5de365bf3e#015986c1e60e7303747b9ddf514d6f5de365bf3e"
 dependencies = [
  "argon2 0.5.3",
  "blake2 0.10.6",
@@ -10910,8 +10910,8 @@ dependencies = [
 
 [[package]]
 name = "tari_ootle_wallet_sdk"
-version = "0.57.0"
-source = "git+https://github.com/tari-project/tari-ootle.git?rev=b7c964c45d0251c89270739ec1ceaffbfb983e59#b7c964c45d0251c89270739ec1ceaffbfb983e59"
+version = "0.59.0"
+source = "git+https://github.com/tari-project/tari-ootle.git?rev=015986c1e60e7303747b9ddf514d6f5de365bf3e#015986c1e60e7303747b9ddf514d6f5de365bf3e"
 dependencies = [
  "anyhow",
  "futures",
@@ -10946,8 +10946,8 @@ dependencies = [
 
 [[package]]
 name = "tari_ootle_wallet_sdk_services"
-version = "0.36.0"
-source = "git+https://github.com/tari-project/tari-ootle.git?rev=b7c964c45d0251c89270739ec1ceaffbfb983e59#b7c964c45d0251c89270739ec1ceaffbfb983e59"
+version = "0.38.0"
+source = "git+https://github.com/tari-project/tari-ootle.git?rev=015986c1e60e7303747b9ddf514d6f5de365bf3e#015986c1e60e7303747b9ddf514d6f5de365bf3e"
 dependencies = [
  "anyhow",
  "futures",
@@ -10975,8 +10975,8 @@ dependencies = [
 
 [[package]]
 name = "tari_ootle_wallet_storage_sqlite"
-version = "0.57.0"
-source = "git+https://github.com/tari-project/tari-ootle.git?rev=b7c964c45d0251c89270739ec1ceaffbfb983e59#b7c964c45d0251c89270739ec1ceaffbfb983e59"
+version = "0.59.0"
+source = "git+https://github.com/tari-project/tari-ootle.git?rev=015986c1e60e7303747b9ddf514d6f5de365bf3e#015986c1e60e7303747b9ddf514d6f5de365bf3e"
 dependencies = [
  "diesel",
  "diesel_migrations",
@@ -11089,7 +11089,7 @@ dependencies = [
 [[package]]
 name = "tari_sidechain"
 version = "9.0.1"
-source = "git+https://github.com/tari-project/tari-ootle.git?rev=b7c964c45d0251c89270739ec1ceaffbfb983e59#b7c964c45d0251c89270739ec1ceaffbfb983e59"
+source = "git+https://github.com/tari-project/tari-ootle.git?rev=015986c1e60e7303747b9ddf514d6f5de365bf3e#015986c1e60e7303747b9ddf514d6f5de365bf3e"
 dependencies = [
  "base64 0.22.1",
  "borsh",
@@ -11105,8 +11105,8 @@ dependencies = [
 
 [[package]]
 name = "tari_state_tree"
-version = "0.55.0"
-source = "git+https://github.com/tari-project/tari-ootle.git?rev=b7c964c45d0251c89270739ec1ceaffbfb983e59#b7c964c45d0251c89270739ec1ceaffbfb983e59"
+version = "0.57.0"
+source = "git+https://github.com/tari-project/tari-ootle.git?rev=015986c1e60e7303747b9ddf514d6f5de365bf3e#015986c1e60e7303747b9ddf514d6f5de365bf3e"
 dependencies = [
  "borsh",
  "log",
@@ -11137,7 +11137,7 @@ dependencies = [
 [[package]]
 name = "tari_template_abi"
 version = "0.24.1"
-source = "git+https://github.com/tari-project/tari-ootle.git?rev=b7c964c45d0251c89270739ec1ceaffbfb983e59#b7c964c45d0251c89270739ec1ceaffbfb983e59"
+source = "git+https://github.com/tari-project/tari-ootle.git?rev=015986c1e60e7303747b9ddf514d6f5de365bf3e#015986c1e60e7303747b9ddf514d6f5de365bf3e"
 dependencies = [
  "minicbor",
  "serde",
@@ -11148,7 +11148,7 @@ dependencies = [
 [[package]]
 name = "tari_template_builtin"
 version = "0.49.1"
-source = "git+https://github.com/tari-project/tari-ootle.git?rev=b7c964c45d0251c89270739ec1ceaffbfb983e59#b7c964c45d0251c89270739ec1ceaffbfb983e59"
+source = "git+https://github.com/tari-project/tari-ootle.git?rev=015986c1e60e7303747b9ddf514d6f5de365bf3e#015986c1e60e7303747b9ddf514d6f5de365bf3e"
 dependencies = [
  "anyhow",
  "tari_template_lib_types",
@@ -11156,8 +11156,8 @@ dependencies = [
 
 [[package]]
 name = "tari_template_lib"
-version = "0.42.0"
-source = "git+https://github.com/tari-project/tari-ootle.git?rev=b7c964c45d0251c89270739ec1ceaffbfb983e59#b7c964c45d0251c89270739ec1ceaffbfb983e59"
+version = "0.42.1"
+source = "git+https://github.com/tari-project/tari-ootle.git?rev=015986c1e60e7303747b9ddf514d6f5de365bf3e#015986c1e60e7303747b9ddf514d6f5de365bf3e"
 dependencies = [
  "borsh",
  "minicbor",
@@ -11170,8 +11170,8 @@ dependencies = [
 
 [[package]]
 name = "tari_template_lib_types"
-version = "0.39.3"
-source = "git+https://github.com/tari-project/tari-ootle.git?rev=b7c964c45d0251c89270739ec1ceaffbfb983e59#b7c964c45d0251c89270739ec1ceaffbfb983e59"
+version = "0.39.4"
+source = "git+https://github.com/tari-project/tari-ootle.git?rev=015986c1e60e7303747b9ddf514d6f5de365bf3e#015986c1e60e7303747b9ddf514d6f5de365bf3e"
 dependencies = [
  "bnum",
  "borsh",
@@ -11185,8 +11185,8 @@ dependencies = [
 
 [[package]]
 name = "tari_template_macros"
-version = "0.29.0"
-source = "git+https://github.com/tari-project/tari-ootle.git?rev=b7c964c45d0251c89270739ec1ceaffbfb983e59#b7c964c45d0251c89270739ec1ceaffbfb983e59"
+version = "0.29.1"
+source = "git+https://github.com/tari-project/tari-ootle.git?rev=015986c1e60e7303747b9ddf514d6f5de365bf3e#015986c1e60e7303747b9ddf514d6f5de365bf3e"
 dependencies = [
  "proc-macro2",
  "quote",

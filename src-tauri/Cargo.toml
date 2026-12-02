@@ -96,21 +96,21 @@ tari_crypto = "0.24.1"
 tari_shutdown = "=6.3.0-pre.2"
 tari_transaction_components = "=6.3.0-pre.2"
 tari_utilities = "0.10.0"
-# tari-ootle v0.55.0 (wallet crates 0.57.0). Exact rev: playwright/helpers/l2/install.ts reads it.
-tari_ootle_common_types = { git = "https://github.com/tari-project/tari-ootle.git", rev = "b7c964c45d0251c89270739ec1ceaffbfb983e59" }
-tari_ootle_wallet_sdk = { git = "https://github.com/tari-project/tari-ootle.git", rev = "b7c964c45d0251c89270739ec1ceaffbfb983e59" }
-tari_ootle_wallet_sdk_services = { git = "https://github.com/tari-project/tari-ootle.git", rev = "b7c964c45d0251c89270739ec1ceaffbfb983e59", features = [
+# tari-ootle v0.57.0 (wallet crates 0.59.0). Exact rev: playwright/helpers/l2/install.ts reads it.
+tari_ootle_common_types = { git = "https://github.com/tari-project/tari-ootle.git", rev = "015986c1e60e7303747b9ddf514d6f5de365bf3e" }
+tari_ootle_wallet_sdk = { git = "https://github.com/tari-project/tari-ootle.git", rev = "015986c1e60e7303747b9ddf514d6f5de365bf3e" }
+tari_ootle_wallet_sdk_services = { git = "https://github.com/tari-project/tari-ootle.git", rev = "015986c1e60e7303747b9ddf514d6f5de365bf3e", features = [
   "indexer_client",
 ] }
-tari_ootle_wallet_storage_sqlite = { git = "https://github.com/tari-project/tari-ootle.git", rev = "b7c964c45d0251c89270739ec1ceaffbfb983e59" }
-tari_ootle_transaction = { git = "https://github.com/tari-project/tari-ootle.git", rev = "b7c964c45d0251c89270739ec1ceaffbfb983e59" }
-tari_engine_types = { git = "https://github.com/tari-project/tari-ootle.git", rev = "b7c964c45d0251c89270739ec1ceaffbfb983e59" }
-tari_template_lib = { git = "https://github.com/tari-project/tari-ootle.git", rev = "b7c964c45d0251c89270739ec1ceaffbfb983e59" }
+tari_ootle_wallet_storage_sqlite = { git = "https://github.com/tari-project/tari-ootle.git", rev = "015986c1e60e7303747b9ddf514d6f5de365bf3e" }
+tari_ootle_transaction = { git = "https://github.com/tari-project/tari-ootle.git", rev = "015986c1e60e7303747b9ddf514d6f5de365bf3e" }
+tari_engine_types = { git = "https://github.com/tari-project/tari-ootle.git", rev = "015986c1e60e7303747b9ddf514d6f5de365bf3e" }
+tari_template_lib = { git = "https://github.com/tari-project/tari-ootle.git", rev = "015986c1e60e7303747b9ddf514d6f5de365bf3e" }
 # Converts the L1 burn proof file into the Ootle claim proof. No `execution`, which pulls in the engine.
-tari_ootle_app_utilities = { git = "https://github.com/tari-project/tari-ootle.git", rev = "b7c964c45d0251c89270739ec1ceaffbfb983e59", default-features = false }
+tari_ootle_app_utilities = { git = "https://github.com/tari-project/tari-ootle.git", rev = "015986c1e60e7303747b9ddf514d6f5de365bf3e", default-features = false }
 # Ootle's tari_sidechain: its CompleteClaimBurnProof reads the proof files minotari writes
 # with the published tari_sidechain (same JSON).
-tari_sidechain = { git = "https://github.com/tari-project/tari-ootle.git", rev = "b7c964c45d0251c89270739ec1ceaffbfb983e59" }
+tari_sidechain = { git = "https://github.com/tari-project/tari-ootle.git", rev = "015986c1e60e7303747b9ddf514d6f5de365bf3e" }
 tauri = { version = "2", features = [
   "protocol-asset",
   "isolation",
