@@ -143,6 +143,16 @@ fn resolve_ootle_indexer_urls(stored: Vec<Url>, network: Network) -> Vec<Url> {
     }
 }
 
+/// What to store for a list the user saved. The settings panel shows the defaults as
+/// rows, so a save can hand back the defaults themselves. Storing that copy would pin the
+/// install to today's defaults, so it is stored as no override and keeps following them.
+fn ootle_indexer_override(urls: Vec<Url>, network: Network) -> Vec<Url> {
+    let defaults = default_ootle_indexer_urls(network);
+    let is_default =
+        urls.len() == defaults.len() && defaults.iter().all(|default| urls.contains(default));
+    if is_default { Vec::new() } else { urls }
+}
+
 /// Checks a user-entered indexer URL and returns the form the SDK needs: http(s) with
 /// a host, no credentials, query or fragment, and a path ending in `/` because the
 /// indexer client appends its routes to it as text. Any host goes, localhost included.
@@ -382,7 +392,8 @@ impl ConfigCoreContent {
 
     /// Sets the user override; an empty list goes back to the network default.
     pub fn set_ootle_indexer_urls(&mut self, urls: Vec<Url>) -> &mut Self {
-        self.ootle_indexer_urls = urls;
+        self.ootle_indexer_urls =
+            ootle_indexer_override(urls, Network::get_current_or_user_setting_or_default());
         self
     }
 
@@ -687,6 +698,36 @@ mod tests {
             resolve_ootle_indexer_urls(loaded.ootle_indexer_urls.clone(), Network::Esmeralda),
             loaded.ootle_indexer_urls
         );
+    }
+
+    #[test]
+    fn saving_the_default_indexers_stores_no_override() {
+        let [a, b] = default_ootle_indexer_urls(Network::MainNet)
+            .try_into()
+            .expect("two mainnet defaults");
+        let custom = Url::parse("https://indexer.example/").expect("url");
+
+        for defaults in [vec![a.clone(), b.clone()], vec![b.clone(), a.clone()]] {
+            assert!(ootle_indexer_override(defaults, Network::MainNet).is_empty());
+        }
+        // Anything the user changed is kept as written.
+        for changed in [
+            vec![a.clone()],
+            vec![a.clone(), b.clone(), custom.clone()],
+            vec![a.clone(), custom.clone()],
+        ] {
+            assert_eq!(
+                ootle_indexer_override(changed.clone(), Network::MainNet),
+                changed
+            );
+        }
+        // Mainnet's defaults are an override on another network.
+        assert_eq!(
+            ootle_indexer_override(vec![a.clone(), b.clone()], Network::Esmeralda),
+            [a, b]
+        );
+        // A network with no defaults keeps an empty list empty.
+        assert!(ootle_indexer_override(Vec::new(), Network::LocalNet).is_empty());
     }
 
     #[test]
