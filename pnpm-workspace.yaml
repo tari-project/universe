@@ -5,9 +5,12 @@ allowBuilds:
 blockExoticSubdeps: true
 # Supply chain security configuration. See https://pnpm.io/supply-chain-security for more information.
 minimumReleaseAge: 10080 # 7 days
-# Security fix for GHSA-68fv-2mgg-jv7q, published 2026-09-30; exact version only.
+# Security fixes younger than the cutoff; exact versions only.
 minimumReleaseAgeExclude:
+  # GHSA-68fv-2mgg-jv7q, published 2026-09-30.
   - source-map-js@1.2.2
+  # GHSA-ghv9-86vm-4v8m, fixed in 7.1.0 on 2026-11-28; 7.1.2 has the follow-up fixes.
+  - cross-spawn@7.1.2
 trustPolicy: no-downgrade
 trustPolicyIgnoreAfter: 43200 # 30 days
 
@@ -15,8 +18,10 @@ trustPolicyIgnoreAfter: 43200 # 30 days
 overrides:
   brace-expansion@1: ^1.1.20
   brace-expansion@5: ^5.0.11
+  cross-spawn@7: 7.1.2
   smol-toml: ^1.9.1
   source-map-js: ^1.2.2
+  ws@8: ^8.23.0
   zod@4: '>=4.6.6'
 
 # No patched braces release exists yet (latest is 3.0.3); dev-only via knip > fast-glob > micromatch.
