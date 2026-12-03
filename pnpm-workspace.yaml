@@ -11,6 +11,8 @@ minimumReleaseAgeExclude:
   - source-map-js@1.2.2
   # GHSA-ghv9-86vm-4v8m, fixed in 7.1.0 on 2026-11-28; 7.1.2 has the follow-up fixes.
   - cross-spawn@7.1.2
+  # Tari's own bridge client, published 2026-11-30; needed for the reference and paging API.
+  - '@tari-project/wxtm-bridge-backend-api@0.1.73'
 trustPolicy: no-downgrade
 trustPolicyIgnoreAfter: 43200 # 30 days
 

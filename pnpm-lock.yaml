@@ -33,8 +33,8 @@ importers:
         specifier: ^0.2.1
         version: 0.2.1(min-signal@1.0.2)(three@0.180.0)
       '@tari-project/wxtm-bridge-backend-api':
-        specifier: ^0.1.64
-        version: 0.1.69
+        specifier: ^0.1.73
+        version: 0.1.73
       '@tauri-apps/api':
         specifier: 2.12.4
         version: 2.12.4
@@ -1005,8 +1005,8 @@ packages:
       min-signal: ^1.0.2
       three: ^0.180.0
 
-  '@tari-project/wxtm-bridge-backend-api@0.1.69':
-    resolution: {integrity: sha512-t4UB6LMCThq2YHMN6RpL7Q+5SVxKy6qkmAzK2xnrytfNDW3X8MsOIxdhlmSWjgZMmXPTNNxNwS3oVlJToFIj+A==}
+  '@tari-project/wxtm-bridge-backend-api@0.1.73':
+    resolution: {integrity: sha512-0fjr5aIIfPYBPqOSHDBd9WlSNK/iEkIVhERF219B+daVBVf2ObRsshRNvVPGS0LTCvtVXCr1BPrMaghZ3pueLg==}
 
   '@tauri-apps/api@2.12.4':
     resolution: {integrity: sha512-pVmfis+4zT8H0Qhp3xPZx9Ju7kpzvA6rr/PSJPyuwfvucTQ8sVt61NYU9KMkK703UFlYadFmjKA4HhybOtN0gg==}
@@ -3861,7 +3861,7 @@ snapshots:
       min-signal: 1.0.2
       three: 0.180.0
 
-  '@tari-project/wxtm-bridge-backend-api@0.1.69': {}
+  '@tari-project/wxtm-bridge-backend-api@0.1.73': {}
 
   '@tauri-apps/api@2.12.4': {}
 
