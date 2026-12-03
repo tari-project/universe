@@ -1,6 +1,6 @@
 # Tari Vulnerability Disclosure Policy
 
-_Last Updated: June 5, 2025_
+_Last Updated: December 1, 2026_
 
 ## Introduction
 
@@ -209,6 +209,11 @@ a [GitHub issue here](https://github.com/tari-project/tari/issues/new?assignees=
 - Attacks requiring physical access to a user’s device, or access to an already unlocked user session on it
 - Attacks that depend on a script being pasted or run by hand inside the app's webview. A webview vector qualifies
   only when the report shows how the script gets into the window without the user's help
+- Privilege escalation on a device that is already compromised. If an attacker already runs code as the user, they
+  already have the wallet, its keys, and everything else the app holds. A path from that user to administrator, root, or
+  any other elevated token (including UAC bypasses through our sidecars) is not a Tari vulnerability unless the report
+  shows a negative consequence for wallet funds or keys that the attacker did not already have. We used to accept these
+  at Low; we no longer do
 - Attacks dependent upon social engineering of Tari Labs staff, contractors, or vendors
 - Attacks dependent upon social engineering of Tari open source volunteers
 - Attacks dependent upon social engineering of Tari users
