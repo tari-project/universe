@@ -21,6 +21,7 @@
 // USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use crate::wallet::minotari_wallet::LOG_TARGET;
 use crate::{APPLICATION_FOLDER_ID, tasks_tracker::TasksTrackers};
@@ -29,18 +30,24 @@ use minotari_wallet::{db::SqlitePool, init_db};
 use r2d2::PooledConnection;
 use r2d2_sqlite::SqliteConnectionManager;
 use tari_common::configuration::Network;
+use tari_shutdown::Shutdown;
 use tokio::sync::RwLock;
+use tokio::task::JoinHandle;
 
 const CONNECTION_HEALTH_CHECK_INTERVAL_SECS: u64 = 60;
 
 pub struct MinotariWalletDatabaseManager {
-    database_pool: RwLock<Option<SqlitePool>>,
+    database_pool: Arc<RwLock<Option<SqlitePool>>>,
+    health_check_shutdown: RwLock<Option<Shutdown>>,
+    health_check_handle: RwLock<Option<JoinHandle<()>>>,
 }
 
 impl MinotariWalletDatabaseManager {
     pub fn new() -> Self {
         Self {
-            database_pool: RwLock::new(None),
+            database_pool: Arc::new(RwLock::new(None)),
+            health_check_shutdown: RwLock::new(None),
+            health_check_handle: RwLock::new(None),
         }
     }
 
@@ -51,9 +58,19 @@ impl MinotariWalletDatabaseManager {
         Ok(())
     }
 
+    async fn stop_health_check(&self) {
+        if let Some(shutdown) = self.health_check_shutdown.write().await.take() {
+            shutdown.trigger();
+        }
+        if let Some(handle) = self.health_check_handle.write().await.take() {
+            let _unused = handle.await;
+        }
+    }
+
     /// Releases the pool so the database files can be deleted (refresh / import).
     /// The next `initialize` recreates it.
     pub async fn close(&self) {
+        self.stop_health_check().await;
         *self.database_pool.write().await = None;
         info!(target: LOG_TARGET, "Minotari wallet database pool closed");
     }
@@ -108,13 +125,16 @@ impl MinotariWalletDatabaseManager {
     }
 
     pub async fn start_health_check(&self) {
+        self.stop_health_check().await;
+
+        let manager_shutdown = Shutdown::new();
+        let mut close_signal = manager_shutdown.to_signal();
+        *self.health_check_shutdown.write().await = Some(manager_shutdown);
+
         let mut shutdown_signal = TasksTrackers::current().wallet_phase.get_signal().await;
+        let database_pool = Arc::clone(&self.database_pool);
 
-        let pool_lock = self.database_pool.read().await;
-        let pool_clone = pool_lock.clone();
-        drop(pool_lock);
-
-        TasksTrackers::current()
+        let handle = TasksTrackers::current()
             .wallet_phase
             .get_task_tracker()
             .await
@@ -125,20 +145,28 @@ impl MinotariWalletDatabaseManager {
                 loop {
                     tokio::select! {
                         _ = interval.tick() => {
-                            if let Some(pool) = &pool_clone {
-                                match pool.get() {
-                                    Ok(_) => {
+                            let pool_opt = database_pool.read().await.clone();
+                            if let Some(pool) = pool_opt {
+                                match tokio::task::spawn_blocking(move || pool.get().map(|_| ())).await {
+                                    Ok(Ok(())) => {
                                         log::debug!(target: LOG_TARGET, "Database connection health check passed");
                                     }
-                                    Err(e) => {
+                                    Ok(Err(e)) => {
                                         error!(
                                             target: LOG_TARGET,
-                                            "Database connection health check failed: {}", e
+                                            "Database connection health check failed: {e}"
                                         );
-                                        warn!(target: LOG_TARGET, "Database connection unhealthy: {}", e);
+                                        warn!(target: LOG_TARGET, "Database connection unhealthy: {e}");
+                                    }
+                                    Err(e) => {
+                                        warn!(target: LOG_TARGET, "Database connection health check task failed: {e}");
                                     }
                                 }
                             }
+                        }
+                        _ = close_signal.wait() => {
+                            info!(target: LOG_TARGET, "Database pool closed. Terminating health check.");
+                            break;
                         }
                         _ = shutdown_signal.wait() => {
                             info!(target: LOG_TARGET, "Shutdown signal received. Terminating health check.");
@@ -147,11 +175,97 @@ impl MinotariWalletDatabaseManager {
                     }
                 }
             });
+        *self.health_check_handle.write().await = Some(handle);
     }
 }
 
 impl Default for MinotariWalletDatabaseManager {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::MinotariWalletDatabaseManager;
+    use std::time::Duration;
+
+    #[tokio::test]
+    async fn close_releases_sqlite_file_descriptors_when_health_check_is_running() {
+        let dir = tempfile::tempdir().expect("temp wallet dir");
+        let wallet_dir = dir.path().join("minotari-wallet");
+        std::fs::create_dir_all(&wallet_dir).expect("create wallet dir");
+
+        let manager = MinotariWalletDatabaseManager::new();
+        manager
+            .initialize(
+                wallet_dir
+                    .join("wallet.db")
+                    .to_str()
+                    .expect("utf-8 database path"),
+            )
+            .await
+            .expect("initialize wallet database");
+        manager.start_health_check().await;
+        tokio::time::sleep(Duration::from_millis(25)).await;
+
+        manager.close().await;
+        assert!(manager.get_pool().await.is_err());
+
+        #[cfg(target_os = "linux")]
+        for entry in std::fs::read_dir("/proc/self/fd")
+            .expect("open file descriptors")
+            .flatten()
+        {
+            if let Ok(path) = std::fs::read_link(entry.path()) {
+                assert!(
+                    !path.starts_with(&wallet_dir),
+                    "wallet database file descriptor still open after close(): {path:?}"
+                );
+            }
+        }
+
+        std::fs::remove_dir_all(&wallet_dir).expect("remove wallet dir after close");
+        assert!(!wallet_dir.exists());
+    }
+
+    #[tokio::test]
+    async fn reinitialize_after_close_switches_pool_and_releases_previous_files() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let first_dir = dir.path().join("first");
+        let second_dir = dir.path().join("second");
+        std::fs::create_dir_all(&first_dir).expect("first dir");
+        std::fs::create_dir_all(&second_dir).expect("second dir");
+
+        let manager = MinotariWalletDatabaseManager::new();
+        manager
+            .initialize(
+                first_dir
+                    .join("wallet.db")
+                    .to_str()
+                    .expect("first db utf-8 path"),
+            )
+            .await
+            .expect("init first db");
+        manager.start_health_check().await;
+        tokio::time::sleep(Duration::from_millis(20)).await;
+
+        manager.close().await;
+        std::fs::remove_dir_all(&first_dir).expect("remove first dir after close");
+
+        manager
+            .initialize(
+                second_dir
+                    .join("wallet.db")
+                    .to_str()
+                    .expect("second db utf-8 path"),
+            )
+            .await
+            .expect("init second db");
+        manager.start_health_check().await;
+        assert!(manager.get_connection().await.is_ok());
+
+        manager.close().await;
+        std::fs::remove_dir_all(&second_dir).expect("remove second dir after close");
     }
 }
