@@ -28,7 +28,7 @@ use crate::LOG_TARGET_APP_LOGIC;
 
 const ADDRESS: &str = "127.0.0.1";
 const MAX_RETRIES: u16 = 10;
-const FALLBACK_PORT_RANGE: std::ops::Range<u16> = 49152..65535;
+const FALLBACK_PORT_RANGE: std::ops::RangeInclusive<u16> = 49152..=65535;
 
 pub struct PortAllocator {}
 
@@ -59,6 +59,9 @@ impl PortAllocator {
     }
 
     fn check_if_port_is_free(&self, port: u16) -> bool {
+        if port == 0 {
+            return false;
+        }
         TcpListener::bind(format!("{ADDRESS}:{port}")).is_ok()
     }
 
@@ -91,5 +94,20 @@ impl PortAllocator {
 
         info!(target: LOG_TARGET_APP_LOGIC, "Assigned port: {port}");
         port
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn port_allocator_rejects_port_zero_as_free() {
+        let allocator = PortAllocator::new();
+        assert!(
+            !allocator.check_if_port_is_free(0),
+            "port 0 binds an ephemeral port and must never be treated as a concrete free port"
+        );
+        assert!(FALLBACK_PORT_RANGE.contains(&65535));
     }
 }
