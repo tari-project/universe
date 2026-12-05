@@ -224,7 +224,11 @@ impl BinaryResolver {
         // For bridge tapplet, we return the base dir as it's a folder, not a binary file
         // Skip the rest of the checks
         if binary.eq(&Binaries::BridgeTapplet) {
-            crate::executable_integrity::verify_bridge_directory(&base_dir)
+            let selected_network =
+                tari_common::configuration::Network::get_current_or_user_setting_or_default()
+                    .to_string()
+                    .to_lowercase();
+            crate::executable_integrity::verify_bridge_launch_path(&base_dir, &selected_network)
                 .map_err(|e| BinaryResolveError::Other(e.into()))?;
             return Ok(base_dir);
         }

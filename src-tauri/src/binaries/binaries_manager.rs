@@ -190,8 +190,6 @@ impl BinaryManager {
     pub fn check_if_files_for_version_exist(&self) -> bool {
         debug!(target: LOG_TARGET_APP_LOGIC,"Checking if files for selected version exist: {:?}", self.selected_version);
 
-        debug!(target: LOG_TARGET_APP_LOGIC, "Selected version: {:?}", self.selected_version);
-
         let binary_folder = match self.adapter.get_binary_folder() {
             Ok(path) => path,
             Err(e) => {
@@ -200,27 +198,34 @@ impl BinaryManager {
             }
         };
 
-        let mut version_folder = binary_folder.join(&self.selected_version);
+        let selected_network = Network::get_current_or_user_setting_or_default()
+            .to_string()
+            .to_lowercase();
+        let base_dir = binary_folder.join(&self.selected_version);
+        let binary = Binaries::from_name(&self.binary_name);
+
+        if binary == Binaries::BridgeTapplet {
+            let verified = crate::executable_integrity::verify_bridge_launch_path(
+                &base_dir,
+                &selected_network,
+            )
+            .is_ok();
+            debug!(target: LOG_TARGET_APP_LOGIC, "Bridge tapplet verified at {base_dir:?}: {verified}");
+            return verified;
+        }
+
+        let mut version_folder = base_dir;
         if let Some(subfolder) = self.binary_subfolder() {
             version_folder.push(subfolder);
         }
-        let binary_file = version_folder.join(
-            Binaries::from_name(&self.binary_name).binary_file_name(self.selected_version.clone()),
-        );
-        let binary_file_with_exe = binary_file.with_extension("exe");
-        let binary_file_with_html = version_folder.join("index.html");
+        let binary_file =
+            version_folder.join(binary.binary_file_name(self.selected_version.clone()));
+        let verified =
+            crate::executable_integrity::verify_launch_path(&binary_file, &selected_network)
+                .is_ok();
+        debug!(target: LOG_TARGET_APP_LOGIC, "Binary verified at {binary_file:?}: {verified}");
 
-        debug!(target: LOG_TARGET_APP_LOGIC, "Binary folder path: {binary_folder:?}");
-        debug!(target: LOG_TARGET_APP_LOGIC, "Version folder path: {version_folder:?}");
-        debug!(target: LOG_TARGET_APP_LOGIC, "Binary file path: {binary_file:?}");
-
-        let binary_file_exists = check_binary_exists(&binary_file)
-            || check_binary_exists(&binary_file_with_exe)
-            || check_binary_exists(&binary_file_with_html);
-
-        debug!(target: LOG_TARGET_APP_LOGIC, "Binary file exists: {binary_file_exists:?}");
-
-        binary_file_exists
+        verified
     }
 
     async fn resolve_progress_channel(
@@ -338,7 +343,7 @@ impl BinaryManager {
         let download_url = download_info.main_url.clone();
         let fallback_url = download_info.fallback_url.clone();
 
-        info!(target: LOG_TARGET_APP_LOGIC, "Downloading binary: {} from url: {}", self.binary_name, &download_url);
+        info!(target: LOG_TARGET_APP_LOGIC, "Downloading binary: {} from url: {}", self.binary_name, download_url);
 
         let (chunk_progress_sender, main_progress_sender_shutdown) = self
             .resolve_progress_channel(progress_channel.clone())
@@ -381,9 +386,7 @@ impl BinaryManager {
         extract_verified_archive(&archive_destination_path, &extracted, &expected).await?;
         crate::private_directory::restrict_directory(&extracted)?;
         // Staging and the final directory share a filesystem so publication is a rename.
-        if destination_dir.exists() {
-            fs::remove_dir_all(&destination_dir)?;
-        }
+        remove_existing_destination(&destination_dir)?;
         fs::rename(&extracted, &destination_dir)?;
 
         #[cfg(target_os = "windows")]
@@ -481,11 +484,18 @@ async fn extract_verified_archive(
         })
 }
 
-fn check_binary_exists(path: &std::path::Path) -> bool {
-    path.try_exists().unwrap_or_else(|e| {
-        warn!(target: LOG_TARGET_APP_LOGIC, "Error checking if binary file exists at path: {:?}. Error: {:?}", path, e);
-        false
-    })
+fn remove_existing_destination(destination_dir: &Path) -> std::io::Result<()> {
+    match fs::symlink_metadata(destination_dir) {
+        Ok(meta) => {
+            if meta.file_type().is_dir() {
+                fs::remove_dir_all(destination_dir)
+            } else {
+                fs::remove_file(destination_dir)
+            }
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(err),
+    }
 }
 
 fn cleanup_old_binary_versions(
@@ -831,5 +841,182 @@ mod tests {
         assert!(!is_binary_version_folder_name("download-cache"));
         assert!(!is_binary_version_folder_name("2026-backup"));
         assert!(!is_binary_version_folder_name("latest"));
+    }
+
+    struct StaticFolderAdapter {
+        binary_folder: PathBuf,
+    }
+
+    #[async_trait]
+    impl LatestVersionApiAdapter for StaticFolderAdapter {
+        async fn get_expected_checksum(
+            &self,
+            _checksum_path: PathBuf,
+            _asset_name: &str,
+        ) -> Result<String, Error> {
+            Ok("0".repeat(64))
+        }
+
+        async fn download_and_get_checksum_path(
+            &self,
+            directory: PathBuf,
+            _download_info: BinaryDownloadInfo,
+        ) -> Result<PathBuf, Error> {
+            Ok(directory.join("checksum.txt"))
+        }
+
+        fn get_binary_folder(&self) -> Result<PathBuf, Error> {
+            Ok(self.binary_folder.clone())
+        }
+
+        fn get_base_main_download_url(&self, _version: &str) -> String {
+            String::new()
+        }
+
+        fn get_base_fallback_download_url(&self, _version: &str) -> String {
+            String::new()
+        }
+    }
+
+    #[test]
+    fn check_if_files_for_version_exist_rejects_partial_tapplet_and_stray_index_html() {
+        let dir = tempdir().expect("temp dir");
+        let network = tari_common::configuration::Network::get_current_or_user_setting_or_default()
+            .to_string()
+            .to_lowercase();
+
+        let bridge_folder = dir.path().join("tapplets/bridge").join(&network);
+        let bridge_manager = BinaryManager::new(
+            Binaries::BridgeTapplet.name().to_string(),
+            None,
+            Box::new(StaticFolderAdapter {
+                binary_folder: bridge_folder.clone(),
+            }),
+        );
+        let bridge_version_dir = bridge_folder.join(bridge_manager.get_selected_version());
+        std::fs::create_dir_all(&bridge_version_dir).expect("create bridge version dir");
+        std::fs::write(bridge_version_dir.join("index.html"), b"partial-or-corrupt")
+            .expect("write corrupt index.html");
+        assert!(
+            !bridge_manager.check_if_files_for_version_exist(),
+            "incomplete or unpinned bridge tapplet cache must not be treated as installed"
+        );
+
+        let node_folder = dir.path().join("binaries/tari").join(&network);
+        let node_manager = BinaryManager::new(
+            Binaries::MinotariNode.name().to_string(),
+            None,
+            Box::new(StaticFolderAdapter {
+                binary_folder: node_folder.clone(),
+            }),
+        );
+        let node_version_dir = node_folder.join(node_manager.get_selected_version());
+        std::fs::create_dir_all(&node_version_dir).expect("create node version dir");
+        std::fs::write(node_version_dir.join("index.html"), b"not-a-node-binary")
+            .expect("write stray index.html");
+        assert!(
+            !node_manager.check_if_files_for_version_exist(),
+            "stray index.html must never satisfy native binary existence checks"
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn download_selected_version_replaces_broken_symlink_at_destination() {
+        use sha2::{Digest, Sha256};
+        use std::os::unix::fs::symlink;
+
+        let mut zip_writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        zip_writer
+            .start_file("index.html", zip::write::SimpleFileOptions::default())
+            .expect("start zip entry");
+        zip_writer.write_all(b"<html></html>").expect("write entry");
+        let archive = zip_writer.finish().expect("finish zip").into_inner();
+        let expected_hash = format!("{:x}", Sha256::digest(&archive));
+
+        struct ValidArchiveAdapter {
+            base_url: String,
+            binary_folder: PathBuf,
+            expected_hash: String,
+        }
+
+        #[async_trait]
+        impl LatestVersionApiAdapter for ValidArchiveAdapter {
+            async fn get_expected_checksum(
+                &self,
+                _checksum_path: PathBuf,
+                _asset_name: &str,
+            ) -> Result<String, Error> {
+                Ok(self.expected_hash.clone())
+            }
+
+            async fn download_and_get_checksum_path(
+                &self,
+                directory: PathBuf,
+                _download_info: BinaryDownloadInfo,
+            ) -> Result<PathBuf, Error> {
+                let p = directory.join("checksum.txt");
+                std::fs::write(&p, &self.expected_hash)?;
+                Ok(p)
+            }
+
+            fn get_binary_folder(&self) -> Result<PathBuf, Error> {
+                Ok(self.binary_folder.clone())
+            }
+
+            fn get_base_main_download_url(&self, _version: &str) -> String {
+                self.base_url.clone()
+            }
+
+            fn get_base_fallback_download_url(&self, _version: &str) -> String {
+                self.base_url.clone()
+            }
+        }
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind test server");
+        let base_url = format!("http://{}", listener.local_addr().expect("addr"));
+        let server = tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    break;
+                };
+                let mut req = [0u8; 4096];
+                let n = socket.read(&mut req).await.expect("read");
+                let is_head = req[..n].starts_with(b"HEAD ");
+                let headers = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\ncf-cache-status: HIT\r\nConnection: close\r\n\r\n",
+                    archive.len()
+                );
+                socket.write_all(headers.as_bytes()).await.expect("headers");
+                if !is_head {
+                    socket.write_all(&archive).await.expect("body");
+                }
+            }
+        });
+
+        let dir = tempdir().expect("tempdir");
+        let manager = BinaryManager::new(
+            Binaries::BridgeTapplet.name().to_string(),
+            None,
+            Box::new(ValidArchiveAdapter {
+                base_url,
+                binary_folder: dir.path().to_path_buf(),
+                expected_hash,
+            }),
+        );
+        let dest = dir.path().join(manager.get_selected_version());
+        symlink(dir.path().join("nonexistent-target"), &dest).expect("plant broken symlink");
+
+        let res = manager.download_selected_version(None).await;
+        server.abort();
+        res.expect("download must unlink broken destination symlink and publish extracted dir");
+        assert!(
+            std::fs::symlink_metadata(&dest)
+                .expect("stat dest")
+                .file_type()
+                .is_dir()
+        );
     }
 }
