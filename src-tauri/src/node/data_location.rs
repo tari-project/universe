@@ -21,6 +21,7 @@
 // USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 use crate::LOG_TARGET_APP_LOGIC;
 use crate::configs::config_core::ConfigCore;
+use crate::configs::trait_config::ConfigImpl;
 use crate::setup::setup_manager::{SetupManager, SetupPhase};
 use dunce::canonicalize;
 use fs_more::directory::{
@@ -167,6 +168,171 @@ fn is_windows_remote_drive(letter: u8) -> bool {
 }
 
 pub async fn update_data_location(to_path: String) -> Result<(), InvokeError> {
+    let new_dir = validate_target_data_directory(Path::new(&to_path)).map_err(InvokeError::from)?;
+    let network = Network::get_current_or_user_setting_or_default()
+        .to_string()
+        .to_lowercase();
+
+    if let Some(current_dir) = ConfigCore::content().await.node_data_directory().clone() {
+        let needs_move = validate_relocation_paths(&current_dir, &new_dir, &network)
+            .map_err(InvokeError::from)?;
+        if !needs_move {
+            if current_dir != new_dir {
+                ConfigCore::update_node_data_directory(new_dir)
+                    .await
+                    .map_err(|e| InvokeError::from(e.to_string()))?;
+            }
+            return Ok(());
+        }
+    }
+
+    match ConfigCore::update_node_data_directory(new_dir.clone()).await {
+        Ok(previous) => {
+            if let Some(previous) = previous {
+                let needs_move = match validate_relocation_paths(&previous, &new_dir, &network) {
+                    Ok(needs_move) => needs_move,
+                    Err(err_msg) => {
+                        if let Err(revert_err) =
+                            ConfigCore::update_node_data_directory(previous).await
+                        {
+                            error!(
+                                target: LOG_TARGET_APP_LOGIC,
+                                "Failed to revert node data location after validation failure: {revert_err}"
+                            );
+                        }
+                        return Err(InvokeError::from(err_msg));
+                    }
+                };
+                if !needs_move {
+                    return Ok(());
+                }
+
+                SetupManager::get_instance()
+                    .shutdown_phases(vec![SetupPhase::Wallet, SetupPhase::Node])
+                    .await;
+
+                if let Err(move_err) =
+                    relocate_node_network_directory(&previous, &new_dir, &network)
+                {
+                    error!(
+                        target: LOG_TARGET_APP_LOGIC,
+                        "Could not move items, reverting config change: {move_err}"
+                    );
+
+                    let revert_result = ConfigCore::update_node_data_directory(previous).await;
+                    SetupManager::get_instance()
+                        .resume_phases(vec![SetupPhase::Wallet, SetupPhase::Node])
+                        .await;
+                    if let Err(revert_err) = revert_result {
+                        error!(
+                            target: LOG_TARGET_APP_LOGIC,
+                            "Failed to revert node data location after move failure: {revert_err}"
+                        );
+                    }
+
+                    return Err(InvokeError::from(move_err));
+                }
+
+                info!(target: LOG_TARGET_APP_LOGIC, "[ set_custom_node_directory ] restarting phases");
+                SetupManager::get_instance()
+                    .resume_phases(vec![SetupPhase::Wallet, SetupPhase::Node])
+                    .await;
+            }
+        }
+        Err(e) => {
+            error!(target: LOG_TARGET_APP_LOGIC, "Could not update node data location: {e}");
+            return Err(InvokeError::from(e.to_string()));
+        }
+    }
+    Ok(())
+}
+
+fn validate_target_data_directory(to_path: &Path) -> Result<PathBuf, String> {
+    let new_dir = canonicalize(to_path).map_err(|e| {
+        error!(target: LOG_TARGET_APP_LOGIC, "New node directory does not exist: {e}");
+        e.to_string()
+    })?;
+    if !new_dir.is_dir() {
+        let message = format!(
+            "Selected node data location is not a directory: {}",
+            new_dir.display()
+        );
+        error!(target: LOG_TARGET_APP_LOGIC, "{message}");
+        return Err(message);
+    }
+    // Refuse network-mounted destinations up front. fs_more's move_directory
+    // has historically failed with confusing errors on SMB / NFS / AFP mounts
+    // (see issue #3178 — macOS with a NAS SMB mount) because those filesystems
+    // don't support all the metadata operations (rename-across-volume, fsync on
+    // directories, extended attributes) the node LMDB database relies on.
+    if let Some(fs_name) = detect_network_filesystem(&new_dir) {
+        let message = format!(
+            "Selected directory is on a network filesystem ({fs_name}), which is not \
+             supported for the node data location. The node database requires a local \
+             disk (HDD/SSD) because network filesystems such as SMB, NFS, AFP and WebDAV \
+             do not reliably support the operations LMDB needs. Please choose a local \
+             directory instead."
+        );
+        error!(target: LOG_TARGET_APP_LOGIC, "{message}");
+        return Err(message);
+    }
+    Ok(new_dir)
+}
+
+/// Validates `previous` -> `new_dir` relocation geometry.
+/// Returns `Ok(false)` when `previous` already resolves to `new_dir` (no-op),
+/// `Ok(true)` when relocation is valid, or `Err` when paths overlap destructively.
+fn validate_relocation_paths(
+    previous: &Path,
+    new_dir: &Path,
+    network: &str,
+) -> Result<bool, String> {
+    let prev_canonical = canonicalize(previous).unwrap_or_else(|_| previous.to_path_buf());
+    let new_canonical = canonicalize(new_dir).unwrap_or_else(|_| new_dir.to_path_buf());
+    if prev_canonical == new_canonical {
+        return Ok(false);
+    }
+
+    let source_dir = prev_canonical.join("node").join(network);
+    let destination_dir = new_canonical.join("node").join(network);
+    let source_cmp = canonicalize(&source_dir).unwrap_or(source_dir);
+    if new_canonical.starts_with(&source_cmp)
+        || destination_dir.starts_with(&source_cmp)
+        || source_cmp.starts_with(&destination_dir)
+    {
+        return Err(
+            "Selected node data directory cannot be nested inside or contain the active node network directory."
+                .to_string(),
+        );
+    }
+    Ok(true)
+}
+
+fn relocate_node_network_directory(
+    previous: &Path,
+    new_dir: &Path,
+    network: &str,
+) -> Result<(), String> {
+    if !validate_relocation_paths(previous, new_dir, network)? {
+        return Ok(());
+    }
+
+    let source_dir = previous.join("node").join(network);
+    let destination_dir = new_dir.join("node").join(network);
+
+    if let Some(parent) = destination_dir.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+
+    if !source_dir.exists() {
+        info!(
+            target: LOG_TARGET_APP_LOGIC,
+            "Source node directory {} does not exist yet; skipping file migration",
+            source_dir.display()
+        );
+        return Ok(());
+    }
+
     let move_options = DirectoryMoveOptions {
         destination_directory_rule: DestinationDirectoryRule::AllowNonEmpty {
             colliding_file_behaviour: CollidingFileBehaviour::Abort,
@@ -179,96 +345,37 @@ pub async fn update_data_location(to_path: String) -> Result<(), InvokeError> {
             },
         },
     };
-    match canonicalize(to_path) {
-        Ok(new_dir) => {
-            // Refuse network-mounted destinations up front. fs_more's
-            // move_directory has historically failed with confusing errors
-            // on SMB / NFS / AFP mounts (see issue #3178 — macOS with a NAS
-            // SMB mount) because those filesystems don't support all the
-            // metadata operations (rename-across-volume, fsync on
-            // directories, extended attributes) the node LMDB database
-            // relies on. Detect this before we shut down the node phase and
-            // return a clear, actionable error instead of a cryptic fs_more
-            // failure.
-            if let Some(fs_name) = detect_network_filesystem(&new_dir) {
-                let message = format!(
-                    "Selected directory is on a network filesystem ({fs_name}), which is not \
-                     supported for the node data location. The node database requires a local \
-                     disk (HDD/SSD) because network filesystems such as SMB, NFS, AFP and WebDAV \
-                     do not reliably support the operations LMDB needs. Please choose a local \
-                     directory instead."
-                );
-                error!(target: LOG_TARGET_APP_LOGIC, "{message}");
-                return Err(InvokeError::from(message));
-            }
 
-            match ConfigCore::update_node_data_directory(new_dir.clone()).await {
-                Ok(previous) => {
-                    if let Some(previous) = previous {
-                        SetupManager::get_instance()
-                            .shutdown_phases(vec![SetupPhase::Wallet, SetupPhase::Node])
-                            .await;
-
-                        let network = Network::get_current().to_string().to_lowercase();
-                        let source_dir = previous.join("node").join(&network);
-                        let destination_dir = new_dir.join("node").join(&network);
-
-                        if let Some(parent) = destination_dir.parent() {
-                            fs::create_dir_all(parent)
-                                .map_err(|e| InvokeError::from(e.to_string()))?;
-                        }
-
-                        let dest_existed = destination_dir.exists();
-
-                        match move_directory(source_dir, destination_dir.clone(), move_options) {
-                            Ok(res) => {
-                                info!(target: LOG_TARGET_APP_LOGIC, "Successfully moved items - Total bytes: {}, Directories: {:?}", res.total_bytes_moved, res.directories_moved);
-                            }
-                            Err(e) => {
-                                error!(target: LOG_TARGET_APP_LOGIC, "Could not move items, reverting config change: {e}");
-
-                                if !dest_existed
-                                    && destination_dir.exists()
-                                    && let Err(cleanup_err) = fs::remove_dir_all(&destination_dir)
-                                {
-                                    warn!(target: LOG_TARGET_APP_LOGIC, "Failed to clean up destination after failed move: {cleanup_err}");
-                                }
-
-                                ConfigCore::update_node_data_directory(previous)
-                                    .await
-                                    .map_err(|e| InvokeError::from(e.to_string()))?;
-
-                                SetupManager::get_instance()
-                                    .resume_phases(vec![SetupPhase::Wallet, SetupPhase::Node])
-                                    .await;
-
-                                return Err(InvokeError::from(e.to_string()));
-                            }
-                        };
-
-                        info!(target: LOG_TARGET_APP_LOGIC, "[ set_custom_node_directory ] restarting phases");
-                        SetupManager::get_instance()
-                            .resume_phases(vec![SetupPhase::Wallet, SetupPhase::Node])
-                            .await;
-                    }
-                }
-                Err(e) => {
-                    error!(target: LOG_TARGET_APP_LOGIC, "Could not update node data location: {e}");
-                    return Err(InvokeError::from(e.to_string()));
-                }
-            }
+    let dest_existed = destination_dir.exists();
+    match move_directory(source_dir, destination_dir.clone(), move_options) {
+        Ok(res) => {
+            info!(
+                target: LOG_TARGET_APP_LOGIC,
+                "Successfully moved items - Total bytes: {}, Directories: {:?}",
+                res.total_bytes_moved,
+                res.directories_moved
+            );
+            Ok(())
         }
         Err(e) => {
-            error!(target: LOG_TARGET_APP_LOGIC, "New node directory does not exist: {e}");
-            return Err(InvokeError::from(e.to_string()));
+            if !dest_existed
+                && destination_dir.exists()
+                && let Err(cleanup_err) = fs::remove_dir_all(&destination_dir)
+            {
+                warn!(
+                    target: LOG_TARGET_APP_LOGIC,
+                    "Failed to clean up destination after failed move: {cleanup_err}"
+                );
+            }
+            Err(e.to_string())
         }
     }
-    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::is_network_fs;
+    use super::{is_network_fs, relocate_node_network_directory, validate_target_data_directory};
+    use std::fs;
 
     // Cases brianp called out in code review; extended with a few more so
     // regressions in NETWORK_FILESYSTEMS show up in `cargo test` without
@@ -333,5 +440,52 @@ mod tests {
         // Kept as an explicit regression guard. See NETWORK_FILESYSTEMS
         // rustdoc: no current OS reports "ftp" via sysinfo.
         assert!(!is_network_fs("ftp"));
+    }
+
+    #[test]
+    fn regular_file_target_is_rejected_before_mutating_config() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let regular_file = tmp.path().join("not_a_directory.txt");
+        fs::write(&regular_file, b"hello").expect("write file");
+        assert!(
+            validate_target_data_directory(&regular_file).is_err(),
+            "a regular file must not be accepted as a node data directory"
+        );
+    }
+
+    #[test]
+    fn missing_source_network_directory_succeeds_when_switching_before_local_sync() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let previous = tmp.path().join("old_data");
+        let next = tmp.path().join("new_data");
+        fs::create_dir_all(&previous).expect("create old_data");
+        fs::create_dir_all(&next).expect("create new_data");
+
+        relocate_node_network_directory(&previous, &next, "esmeralda").expect(
+            "switching data directory before local node creates node/<network> must succeed",
+        );
+    }
+
+    #[test]
+    fn same_directory_and_nested_subdirectory_moves_are_guarded() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let current = tmp.path().join("current_data");
+        let node_net = current.join("node").join("esmeralda");
+        fs::create_dir_all(&node_net).expect("create node/esmeralda");
+        fs::write(node_net.join("data.mdb"), b"lmdb-bytes").expect("write db");
+
+        relocate_node_network_directory(&current, &current, "esmeralda")
+            .expect("re-selecting the active directory should be a clean no-op");
+        assert_eq!(
+            fs::read(node_net.join("data.mdb")).expect("db preserved"),
+            b"lmdb-bytes"
+        );
+
+        let nested = node_net.join("nested_target");
+        fs::create_dir_all(&nested).expect("create nested dir");
+        assert!(
+            relocate_node_network_directory(&current, &nested, "esmeralda").is_err(),
+            "moving node data directory into a descendant of itself must be rejected"
+        );
     }
 }
