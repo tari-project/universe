@@ -1,3 +1,32 @@
+🚀 TARI UNIVERSE v1.6.24: Steady Currents
+
+_December 10, 2026_
+
+🔄 Rolling out via auto-update
+
+Hey Tari fam,
+
+A month of fixes in this one. Bridge wraps finally update on their own, the L2 wallet can lean on more than one indexer, the built-in wallet got a big round of scanning fixes, and a pile of smaller things you told us about are sorted.
+
+✨ WHAT'S FIXED
+
+- 🌉 **Bridge wraps update on their own** – A wrap in your wallet history stayed "pending" until you restarted Tari Universe, even after it had minted. The bridge finishes a wrap 20 to 100 minutes after your payment confirms, and we only ever checked once. Now we keep checking until it's done. Wraps are also matched to the bridge by a one-way reference instead of your payment ID, and long bridge histories load page by page.
+- 🌐 **More than one L2 indexer** – Nearly all L2 wallet traffic was going to a single indexer. The wallet now starts on one of two at random and moves to the other if the first keeps failing. You can also list your own indexers in the L2 settings, one per row.
+- 🛡️ **Your balance only counts coins you can spend** – Someone who knew your address could send you coins they could quietly take back, or coins that could never be spent at all. Those showed up in your balance, and sends that picked them failed. The wallet now only counts coins that are truly yours to spend.
+- 💼 **Wallet scanning fixes** – The built-in wallet library got a big round of fixes to how it reads the chain. Reorgs and re-read blocks no longer double count, and if you restored a wallet that had burned XTM, those burns can't show up as balance anymore.
+- 📊 **The L2 transaction count moves again** – The Transactions tile on L2 Activity sat at "90K" from 90,000 all the way to 99,999, and a few of you thought it had frozen. It shows two decimals now, like 90.81K.
+- ⏰ **Scheduled mining switches modes properly** – If a scheduled window started while you were already mining, the UI showed the new mode but the miners kept the old settings. They restart with the new mode now (only when the mode actually changes).
+- 🔒 **No more phantom PIN prompt** – Opening L2 while the wallet was still loading could ask you to create a PIN you already had, then fail with "A PIN is already set for this wallet". We now wait until we actually know.
+- 🌊 **Slow L2 sends stay put** – If an L2 send took longer than 30 seconds, we could free its coins while the network was still working on it. It now shows as pending and keeps them locked until it settles.
+- 📋 **Copy works in the Flatpak on Wayland** – In the Linux Flatpak under Wayland, every copy button silently did nothing, the seed words screen included. That's fixed, without widening the Flatpak's permissions. Heads up: if you copied your seed words there and later pasted nothing, back them up again.
+- 🤖 **MCP port feedback** – If the MCP port is already taken, the settings panel now tells you and lets you pick another one, instead of quietly failing.
+- 🎨 **Settings tidy-up** – The airdrop invite code box is gone, the Airdrop tab hides when you're logged out, and lolMiner shows up as lolMiner in the app versions list.
+- 🔧 **Under the hood** – Updated XMRig to v6.27.0 (about 8% faster RandomX on an Apple M4 in XMRig's own testing) and the Layer 2 libraries to tari-ootle v0.57.0. The L2 availability check on mainnet now also runs in the app's backend, not just the UI. Cleared a few dependency advisories (DOMPurify, cross-spawn, ws, i18next).
+
+Thanks for the bug reports, keep them coming. 💜🐢
+
+---
+
 🚀 TARI UNIVERSE v1.6.23: L2 Claim Update
 
 _November 10, 2026_
