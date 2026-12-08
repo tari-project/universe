@@ -175,6 +175,17 @@ describe('formatters', () => {
                 const result = formatNumber(5_000_000, FormatPreset.COMPACT);
                 expect(result).toMatch(/5|M/i);
             });
+
+            it.each([
+                [9_999, '9,999'],
+                [10_500, '10.5K'],
+                [90_812, '90.81K'],
+                [99_999, '99.99K'],
+                [100_500, '100.5K'],
+                [1_234_567, '1.23M'],
+            ])('floors %d to two compact fraction digits (%s)', (value, expected) => {
+                expect(formatNumber(value, FormatPreset.COMPACT)).toBe(expected);
+            });
         });
 
         describe('unknown preset', () => {
