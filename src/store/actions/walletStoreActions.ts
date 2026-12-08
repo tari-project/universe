@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { AccountBalance, DisplayedTransaction } from '@app/types/app-status.ts';
 import { BackendBridgeTransaction, useWalletStore } from '../useWalletStore';
+import { UserTransactionDTO } from '@tari-project/wxtm-bridge-backend-api';
 import { setError } from './appStateStoreActions';
 import { TxHistoryFilter } from '@app/components/transactions/history/FilterSelect';
 
@@ -157,6 +158,12 @@ const isBridgeTxFor = (bridgeTx: BackendBridgeTransaction, message: string | nul
         : (bridgeTx as { paymentId?: string }).paymentId === message;
 };
 
+// SUCCESS and TIMEOUT never change again; every other status (ON_HOLD included) can still move.
+export const isFinalBridgeStatus = (status: string | undefined): boolean =>
+    status === UserTransactionDTO.status.SUCCESS || status === UserTransactionDTO.status.TIMEOUT;
+
+// Fetch when a payment to the bridge has no known wrap yet, or its known wrap has not finished: the
+// stored row was read when the payment was first seen and would otherwise never be read again.
 function shouldFetchBridgeItems(
     incomingWalletTransactions: DisplayedTransaction[],
     references: Map<string, string>
@@ -164,16 +171,42 @@ function shouldFetchBridgeItems(
     const bridgeWalletTransactions = useWalletStore.getState().bridge_transactions;
     const coldWalletAddress = useWalletStore.getState().cold_wallet_address;
 
-    return incomingWalletTransactions.some(
-        (tx) =>
-            tx.counterparty === coldWalletAddress &&
-            (bridgeWalletTransactions.length === 0 ||
-                !bridgeWalletTransactions?.some(
-                    (bridgeTx) =>
-                        isBridgeTxFor(bridgeTx, tx.message, references) && Number(bridgeTx.tokenAmount) === tx.amount
-                ))
-    );
+    return incomingWalletTransactions.some((tx) => {
+        if (tx.counterparty !== coldWalletAddress) return false;
+        const known = bridgeWalletTransactions?.find(
+            (bridgeTx) => isBridgeTxFor(bridgeTx, tx.message, references) && Number(bridgeTx.tokenAmount) === tx.amount
+        );
+        return !known || !isFinalBridgeStatus(known.status);
+    });
 }
+
+// Copies each matching wrap's status onto its wallet payment.
+const attachBridgeDetails = (
+    walletTxs: DisplayedTransaction[],
+    bridgeTransactions: BackendBridgeTransaction[],
+    references: Map<string, string>
+): DisplayedTransaction[] => {
+    const coldWalletAddress = useWalletStore.getState().cold_wallet_address;
+    const processedTransactions: DisplayedTransaction[] = [...walletTxs];
+    bridgeTransactions.forEach((bridgeTx) => {
+        walletTxs.forEach((walletTx, index) => {
+            if (
+                isBridgeTxFor(bridgeTx, walletTx.message, references) ||
+                (Number(bridgeTx.tokenAmount) === walletTx.amount && walletTx.counterparty === coldWalletAddress)
+            ) {
+                processedTransactions[index] = {
+                    ...walletTx,
+                    bridge_transaction_details: {
+                        status: bridgeTx.status,
+                        transactionHash: bridgeTx.transactionHash,
+                        amountAfterFee: bridgeTx.amountAfterFee,
+                    },
+                };
+            }
+        });
+    });
+    return processedTransactions;
+};
 
 const solveBridgeTransactionDetails = async (walletTxs: DisplayedTransaction[]): Promise<DisplayedTransaction[]> => {
     const coldWalletAddress = useWalletStore.getState().cold_wallet_address;
@@ -184,30 +217,48 @@ const solveBridgeTransactionDetails = async (walletTxs: DisplayedTransaction[]):
 
     const references = await bridgeReferencesOf(bridgePayments);
     if (shouldFetchBridgeItems(walletTxs, references)) {
-        const processedTransactions: DisplayedTransaction[] = [...walletTxs];
         const walletAddress = useWalletStore.getState().tari_address_base58;
         const bridgeTransactions = await fetchBridgeTransactionsHistory(walletAddress).catch(() => []);
-        bridgeTransactions.forEach((bridgeTx) => {
-            walletTxs.forEach((walletTx, index) => {
-                if (
-                    isBridgeTxFor(bridgeTx, walletTx.message, references) ||
-                    (Number(bridgeTx.tokenAmount) === walletTx.amount &&
-                        walletTx.counterparty === useWalletStore.getState().cold_wallet_address)
-                ) {
-                    processedTransactions[index] = {
-                        ...walletTx,
-                        bridge_transaction_details: {
-                            status: bridgeTx.status,
-                            transactionHash: bridgeTx.transactionHash,
-                            amountAfterFee: bridgeTx.amountAfterFee,
-                        },
-                    };
-                }
-            });
-        });
-        return processedTransactions;
+        return attachBridgeDetails(walletTxs, bridgeTransactions, references);
     }
     return walletTxs;
+};
+
+// A payment the bridge has not listed yet is only waited on this long, so a payment to the cold
+// wallet that never becomes a wrap does not keep the refresh running.
+const UNLISTED_BRIDGE_PAYMENT_WAIT_MS = 24 * 60 * 60 * 1000;
+
+// Wallet payments to the bridge whose wrap has not reached a final status, or recent ones not listed yet.
+const unfinishedBridgePayments = (now = Date.now()): DisplayedTransaction[] => {
+    const coldWalletAddress = useWalletStore.getState().cold_wallet_address;
+    if (!coldWalletAddress) return [];
+    return useWalletStore.getState().wallet_transactions.filter((tx) => {
+        if (tx.counterparty !== coldWalletAddress) return false;
+        const status = tx.bridge_transaction_details?.status;
+        if (status) return !isFinalBridgeStatus(status);
+        const sentAt = Date.parse(String(tx.blockchain?.timestamp ?? ''));
+        return Number.isFinite(sentAt) && now - sentAt < UNLISTED_BRIDGE_PAYMENT_WAIT_MS;
+    });
+};
+
+export const hasUnfinishedBridgePayments = (): boolean => unfinishedBridgePayments().length > 0;
+
+// A wrap finishes on the bridge long after its wallet payment stops changing, so no wallet event
+// arrives to re-read it. Re-reads the bridge history for payments that have not finished and
+// updates their status; does nothing when every bridge payment is final.
+export const refreshUnfinishedBridgeTransactions = async (): Promise<void> => {
+    const pending = unfinishedBridgePayments();
+    if (!pending.length) return;
+    const references = await bridgeReferencesOf(pending);
+    const walletAddress = useWalletStore.getState().tari_address_base58;
+    const bridgeTransactions = await fetchBridgeTransactionsHistory(walletAddress).catch(() => []);
+    const processed = attachBridgeDetails(pending, bridgeTransactions, references);
+    useWalletStore.setState((state) => {
+        const newTransactions = mergeTransactions(state.wallet_transactions, processed, false);
+        return newTransactions === state.wallet_transactions
+            ? state
+            : { ...state, wallet_transactions: newTransactions };
+    });
 };
 
 export const handleWalletTransactionsFound = async (payload: DisplayedTransaction[]) => {

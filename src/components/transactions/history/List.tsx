@@ -7,11 +7,19 @@ import { VList, VListHandle } from 'virtua';
 import { useWalletStore } from '@app/store';
 
 import { EmptyText, ListItemWrapper, ListMask, ListWrapper } from './List.styles.ts';
-import { handleWalletTransactionsFound, setSelectedTransactionId } from '@app/store/actions/walletStoreActions.ts';
+import {
+    handleWalletTransactionsFound,
+    hasUnfinishedBridgePayments,
+    refreshUnfinishedBridgeTransactions,
+    setSelectedTransactionId,
+} from '@app/store/actions/walletStoreActions.ts';
 import { DisplayedTransaction, TransactionDisplayStatus, TransactionSource } from '@app/types/app-status.ts';
 import { HistoryListItem } from './transactionHistoryItem/HistoryItem.tsx';
 import { PlaceholderItem } from './transactionHistoryItem/HistoryItem.styles.ts';
 import { useStalledTransactions } from '@app/hooks/wallet/useStalledTransactions.ts';
+
+// How often the history re-reads the bridge status of wraps that have not finished.
+const BRIDGE_STATUS_REFRESH_MS = 60 * 1000;
 
 interface ListProps {
     setIsScrolled: (isScrolled: boolean) => void;
@@ -68,6 +76,19 @@ export function List({ setIsScrolled, scrolled = false }: ListProps) {
                 return handleWalletTransactionsFound(transactions);
             })
             .catch((e) => console.warn('Could not load wallet history:', e));
+    }, []);
+
+    // A wrap's status is read when its payment is seen and changes on the bridge later, with no
+    // wallet event to re-read it: poll while any payment to the bridge has not finished.
+    useEffect(() => {
+        const interval = setInterval(() => {
+            if (hasUnfinishedBridgePayments()) {
+                refreshUnfinishedBridgeTransactions().catch((e) =>
+                    console.warn('Could not refresh bridge transaction status:', e)
+                );
+            }
+        }, BRIDGE_STATUS_REFRESH_MS);
+        return () => clearInterval(interval);
     }, []);
 
     // Mark all transactions as seen on initial load (so they don't show as "new")
