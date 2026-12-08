@@ -9,10 +9,10 @@
         "archive_sha256": "dbacf2dffc6532b7e82674caca12520030638fdf724323dd454f516dd3b8abfc",
         "checksum_source": "https://github.com/tari-project/TARI.Miner/releases/download/v1.1.8/SHA256SUMS.txt"
     },
-    "bridge-v0.4.2.zip": {
-        "url": "https://github.com/tari-project/wxtm-bridge-frontend/releases/download/v0.4.2/bridge-v0.4.2.zip",
-        "archive_sha256": "8d33b2e49eb7ca91684fe358db1aac1b07e4e3a87d0cae993c6f48b6a1aee97b",
-        "checksum_source": "https://github.com/tari-project/wxtm-bridge-frontend/releases/download/v0.4.2/bridge-v0.4.2.zip.sha256"
+    "bridge-v0.6.1.zip": {
+        "url": "https://github.com/tari-project/wxtm-bridge-frontend/releases/download/v0.6.1/bridge-v0.6.1.zip",
+        "archive_sha256": "9c0de254fd9c73f73d39ea6f2a674f965867d4a0887be7772c51ae56f28bc5de",
+        "checksum_source": "https://github.com/tari-project/wxtm-bridge-frontend/releases/download/v0.6.1/bridge-v0.6.1.zip.sha256"
     },
     "lolMiner_v1.98a_Lin64.tar.gz": {
         "url": "https://github.com/Lolliedieb/lolMiner-releases/releases/download/1.98a/lolMiner_v1.98a_Lin64.tar.gz",
@@ -174,10 +174,5 @@
                 "checksum_status": 404
             }
         ]
-    },
-    "bridge-v0.5.0.zip": {
-        "url": "https://github.com/tari-project/wxtm-bridge-frontend/releases/download/v0.5.0/bridge-v0.5.0.zip",
-        "archive_sha256": "bebced25a52963cd93c130eb0e426a908494d41d50d922d8a0d7c5f95b0883c3",
-        "checksum_source": "https://github.com/tari-project/wxtm-bridge-frontend/releases/download/v0.5.0/bridge-v0.5.0.zip.sha256"
     }
 }
