@@ -2,12 +2,12 @@
     "binaries": {
         "bridge": "0.4.2",
         "lolminer": "1.98a",
-        "minotari_node": "6.3.0-pre.2 | e5635bf",
-        "mmproxy": "6.3.0-pre.2 | e5635bf",
+        "minotari_node": "6.3.0 | c0055e8",
+        "mmproxy": "6.3.0 | c0055e8",
         "sha-p2pool": "1.0.3 | cff9241",
         "tariminer": "1.1.8",
         "tor": "16.0",
-        "wallet": "6.3.0-pre.2 | e5635bf",
+        "wallet": "6.3.0 | c0055e8",
         "xmrig": "6.27.0"
     },
     "hashes": {
@@ -696,213 +696,213 @@
             }
         },
         "mmproxy": {
-            "version": "6.3.0-pre.2 | e5635bf",
+            "version": "6.3.0 | c0055e8",
             "networks": {
                 "mainnet": {
                     "platforms": {
                         "linux-x86_64": {
-                            "minotari_console_wallet": "89e140b5dc41136e26f963662a0a44d8692fc6038767adfade177da0d1b236e4",
-                            "minotari_merge_mining_proxy": "6d9743cdfc2687656dda207cce6245ffe325b90ceb7cc03c58c2ec860a61f65d",
-                            "minotari_miner": "de734c0a0d28e5fe287a9d1ccef8f8f78d73b1fc26067aea6611e98a779008a6",
-                            "minotari_node": "bb4b5fb3839b4d5e07e128e66ecd3f68da1007fc6fa0fe4be1ed493a45ae98f8",
-                            "minotari_node-metrics": "3af9031413b4cba05f18c29e71c1370844d2808285cb84cf21d71bbbcd84ed77",
-                            "minotari_offline_signer": "ebe7fe248525f866931e61bd46ea047ce13356cdf80f4cec13964d59399bd2df"
+                            "minotari_console_wallet": "b6e1b93f16cf00ca142f924687526810c412609a56490f813d50a38b081b9243",
+                            "minotari_merge_mining_proxy": "d29c290ca8b470996fb4b1cfa3fdc393256bb1139564dcaccda3a2388614127d",
+                            "minotari_miner": "eb61de91dd748101955b5df24650f318044fd262b77c6177e0dd285d73b8449a",
+                            "minotari_node": "79b5d5a35696007afb7ab7b62718b94b93a45d17f3cc376e1c7babe127d2259c",
+                            "minotari_node-metrics": "d3ae742fa29c951e3512c6fb8c32f15377582464c2a2ca77dbad5ff67447c697",
+                            "minotari_offline_signer": "934168b6ae5353c653cb2b07cc9d056c3c3b7ef4313db267170a888d8bce7499"
                         },
                         "windows-x86_64": {
-                            "minotari_console_wallet.exe": "315d1b64cb31cb0945393982d4cd93dc41a0594a24b5a35f524656f788fd38c0",
-                            "minotari_merge_mining_proxy.exe": "de85d7e498bb9da0a238aa52d65427b48e5fc81d1c2e10de7179b448b600c975",
-                            "minotari_miner.exe": "24130fb4e901c57ad5250bdd2f402ac4d1152256839dc362e92b5ebdfbde5807",
-                            "minotari_node.exe": "0b0e0de65f7420140bac75412c5da1f13c96d6dcf10fb41596bb30ab7d4edc69",
-                            "minotari_offline_signer.exe": "961baa512308831365f3ecba05579a48fa28c753178eb0a34217e031de926e48"
+                            "minotari_console_wallet.exe": "54fa68accf5197b13f89344038e70eb8ed5ee45816cff57c128ea7ea0120c26b",
+                            "minotari_merge_mining_proxy.exe": "45b6899a783d3445cf2623e28b9ed5b1a609fea668f7196f553ddf84ea97508e",
+                            "minotari_miner.exe": "8122e1d548be8f1daf063fd153ebe46cb4d47070cc84cba8629b327b4c229ca6",
+                            "minotari_node.exe": "9b1638ec17f4cfa3adc89a7c81cedcb9d30bae226e4e3789766068dab6591b87",
+                            "minotari_offline_signer.exe": "08dcf5369f0ac955800e7a326e0ce6e790e26f9bbf3e08f7d7e52f107172b6cf"
                         },
                         "macos-x86_64": {
-                            "minotari_console_wallet": "60478a7d521ccb4d8944a8ddbca86dfd20f941226b178031c433f8f4a2cf8497",
-                            "minotari_merge_mining_proxy": "7dc63841f2e2e024194a962e2d51fb88692c63d97c1d06b7ab86f423a9bdc3f5",
-                            "minotari_miner": "6967163f31a599a55219639fbed25c8a275570a4514c8c80ece6df7aab265c12",
-                            "minotari_node": "c820e12a80caf18c15eeb74515bbff1cf3a62ab10136af0ba1fda48784f45188",
-                            "minotari_offline_signer": "162f76cd84e0703dcd42d39e8e03acd4be554a16825d740c20eb2b890299947f"
+                            "minotari_console_wallet": "57bd1a14e5595798823b2a8f55cd02c685a77fdb7ad851f9a3d64353a63d58fc",
+                            "minotari_merge_mining_proxy": "6cb6993749067bc90b79f92dc7f6ec52e3159be679a344ac2deac9ff8b13ecd9",
+                            "minotari_miner": "aef6ddcbd5b44b588c559bd7bda3be6fd8283ae8d6ddcc75ce5f41ec369c6f40",
+                            "minotari_node": "164b261bcc8e43eb67d4863b552671454736a57185573cf676d4f9935ad0aec1",
+                            "minotari_offline_signer": "692e70ea4fa727b8ddad8cddf9e9ebf29134bf5b2ac113d53e3e576c691e4e30"
                         },
                         "macos-aarch64": {
-                            "minotari_console_wallet": "f51583c3ae747195a3f7ce7229d4eadbe6be2ef903dc609f2d14fe88ad13d10f",
-                            "minotari_merge_mining_proxy": "87f95b08181fb923fcf07255033b9dcc2fea39f3cf282b92075fe1af8f6b2f43",
-                            "minotari_miner": "0d4a34433dd8309187906614f37f6f2c1711ecd6e940a8279d581ddb5f5d6159",
-                            "minotari_node": "2cdde7748993afca9b66da19a31b5566ac4e9ede736305e60effbc93155a17d9",
-                            "minotari_offline_signer": "5f8771250b38e98cf880d134c36136f7324dc607226d5d36bc7313ffa777fb4b"
+                            "minotari_console_wallet": "91f51cc4b3076faa3c8863e1f0fce9cf8004dfc9e0e3b897b154893aab0cf88c",
+                            "minotari_merge_mining_proxy": "360e8fb60fab02e2c68f03dd1d194138cd15e2afb22ba623ec40398c4867dde3",
+                            "minotari_miner": "e2b31eea9499d54d9d507523fc48ce092dfddb6cc92b98dca8193dd58498d40b",
+                            "minotari_node": "d2740d6cee98d257a1d68e46f907c04673add757a72e684f60f272caf949e0d9",
+                            "minotari_offline_signer": "1774f9fa143b8a1837ebf93435e8be1458a15040f2dc11dc4c3f8ca5a518fe87"
                         }
                     }
                 },
                 "esme": {
                     "platforms": {
                         "linux-x86_64": {
-                            "minotari_console_wallet": "406886118918090b248bcc305da4c96508086adae77cffa93a942edb5fba95c6",
-                            "minotari_merge_mining_proxy": "0c2f804da0163286f29bf688c66b83131ff8a81b01974201889eafe33246fb0b",
-                            "minotari_miner": "5918bc38f9f2bbbbd2fbbcfbec9d79b15423f2e9b8e438055a39ae8802b7f042",
-                            "minotari_node": "dba72aac9e0561d69dc53b7be88ea3de18a36f60f6bfb835c17d1edacf0298e5",
-                            "minotari_node-metrics": "a85329ba0c7cd6143f05d76e93ca57b4f308272e582e0ed0b11b9ec5b394f6ba",
-                            "minotari_offline_signer": "9ab7e716b9fc1f228bebb2f177fe2ea4609d3ef8c96f526d6f3ce720c8ad5363"
+                            "minotari_console_wallet": "86591e8765562f99dcd52f860cadab2652af5a050152c300c4855c886c883364",
+                            "minotari_merge_mining_proxy": "220b03598a002ddd6604795bd84ce81db79dcd5eb00713a1fd0e31a3191f97df",
+                            "minotari_miner": "934fdff3927d4701a483e56cc3f20ad565617f59c0e6e96b866867d61aa082eb",
+                            "minotari_node": "60664092e778c6da9a38baea030c70a0411ccc214ff27f37bf6f8ee21024e613",
+                            "minotari_node-metrics": "692e8fb6d619bd3b48fc94968298f428cd4df2964aa7bc985e3ce8cbd8ed1029",
+                            "minotari_offline_signer": "47485a7b2615697763f8c5a05a3f12ba18d52c7519d51f62615493a09c93a235"
                         },
                         "windows-x86_64": {
-                            "minotari_console_wallet.exe": "da8f1c0064b38d14682e0893d58e3b26cbdaab8a695c6e3952e2aaee73354f8a",
-                            "minotari_merge_mining_proxy.exe": "4789be82562939a42012b37cc5329ee5bf08cd52db7804abf463a7c7a44ea73b",
-                            "minotari_miner.exe": "6ab114fc993a101dab84b70d981eb88897383c86ad079c32cda784cf9694521f",
-                            "minotari_node.exe": "7d6387b0d7a2e3e10885f682801bee7dce715e8ff960cf90d387eed6b5d2a4d2",
-                            "minotari_offline_signer.exe": "07c72fe1044b037e8c519ced3fe6a5372363ab07ec505ed6d2acfe62ccce286a"
+                            "minotari_console_wallet.exe": "879e5bd92661801a1c75675f2779e22da7b2b20763fe188d13233d59f638a5b8",
+                            "minotari_merge_mining_proxy.exe": "c64736adbfa02802e459f3a246fd27895c69f74493e2bdb0880350fb10aa67c7",
+                            "minotari_miner.exe": "2b554a23c6b4c1a6d0c94b2830181797fcfea20c77e27b457e0ea1d16eb8619a",
+                            "minotari_node.exe": "3c825439bac85d3f7782e3085ffc10803d235f898a1cf7a0275d8e84337069d1",
+                            "minotari_offline_signer.exe": "ea3ec674d990452c5c65fe9d756ad89550b3eb227a3498d7a905b72f5e8e7ee3"
                         },
                         "macos-x86_64": {
-                            "minotari_console_wallet": "bf6800990125dd236838d491373ddca8f12f056da1bb62a54e6f4f9f39be7f2e",
-                            "minotari_merge_mining_proxy": "f54c6eeacee28c73691cc2c5a4b02b29d6e2093265c72e484cab815a97533f84",
-                            "minotari_miner": "84fa0b26ac59f46711807fe2e877f91180827b3f36152bbedbac49e14b86c5e5",
-                            "minotari_node": "fa6ae5a8a51852acbb3a8a07ca31b3f3cc9661f899ae298e3acafd5e6afb693b",
-                            "minotari_offline_signer": "d6fc80058ac5fc490f3e4500e9925dfb8a49b175c2b09209c937c9af72372a82"
+                            "minotari_console_wallet": "4b431a43c8145e633f1072b1c8075d1597dcd15a61b1632c68f45a5a5b646992",
+                            "minotari_merge_mining_proxy": "f3d8262c41e8ff944fd73b3bfb5e115d4e9e0fdd044c62e94e26055c8189e3e3",
+                            "minotari_miner": "f9d66f2c858e19acbbaa24bee24e0485820318b0028425688e5d19f773324848",
+                            "minotari_node": "cae53abdd72cc8cb808810bafd1f7198a995bcf7bbfc66e3fe694fa8f9cc1e6d",
+                            "minotari_offline_signer": "eb5762823db84b9d5571ccb207abbbd2a138563f20c1c25795efcfcc48adca6c"
                         },
                         "macos-aarch64": {
-                            "minotari_console_wallet": "55c8374760277992d5518208c9f33b35211e6cd7783ce865a5d709d0b4638a42",
-                            "minotari_merge_mining_proxy": "8b22368dfcda265985504240f397918dea61d2092604a03ab8f8f90a5ad58489",
-                            "minotari_miner": "2e0e99d5fd1cb60916bbf9bac57d67050a4d961044148de86da4db3a4c8a414a",
-                            "minotari_node": "71c0a462c662b0f0fc4efcd27d30ffa2f4590d043c3bc003b59e69e39e471092",
-                            "minotari_offline_signer": "1c2c55744d0b76c4c34cc928f5ac7854928da19c02d0dd1ff8f9d1c953e341b2"
+                            "minotari_console_wallet": "cb16bdc30d41f2178261a9fa94e837027a6633e00e64035bb3b3407099aef3d6",
+                            "minotari_merge_mining_proxy": "ab8cc7c6271274aa0b77a84bf8d15666e48cbc7904f816a408e685a0368fcd3a",
+                            "minotari_miner": "ef47a9ca02babf1e2b06686ac8f62f54f2e7288367afc1345f6ef6477a2e1620",
+                            "minotari_node": "34440279fe1ddb4796866d831b3c3e73142fda307d99db27e895fd8556e0286a",
+                            "minotari_offline_signer": "75881b5712e8064276ce783e0bfdc44c376c6040a5f43760dbc1e06bb9859390"
                         }
                     }
                 }
             }
         },
         "minotari_node": {
-            "version": "6.3.0-pre.2 | e5635bf",
+            "version": "6.3.0 | c0055e8",
             "networks": {
                 "mainnet": {
                     "platforms": {
                         "linux-x86_64": {
-                            "minotari_console_wallet": "89e140b5dc41136e26f963662a0a44d8692fc6038767adfade177da0d1b236e4",
-                            "minotari_merge_mining_proxy": "6d9743cdfc2687656dda207cce6245ffe325b90ceb7cc03c58c2ec860a61f65d",
-                            "minotari_miner": "de734c0a0d28e5fe287a9d1ccef8f8f78d73b1fc26067aea6611e98a779008a6",
-                            "minotari_node": "bb4b5fb3839b4d5e07e128e66ecd3f68da1007fc6fa0fe4be1ed493a45ae98f8",
-                            "minotari_node-metrics": "3af9031413b4cba05f18c29e71c1370844d2808285cb84cf21d71bbbcd84ed77",
-                            "minotari_offline_signer": "ebe7fe248525f866931e61bd46ea047ce13356cdf80f4cec13964d59399bd2df"
+                            "minotari_console_wallet": "b6e1b93f16cf00ca142f924687526810c412609a56490f813d50a38b081b9243",
+                            "minotari_merge_mining_proxy": "d29c290ca8b470996fb4b1cfa3fdc393256bb1139564dcaccda3a2388614127d",
+                            "minotari_miner": "eb61de91dd748101955b5df24650f318044fd262b77c6177e0dd285d73b8449a",
+                            "minotari_node": "79b5d5a35696007afb7ab7b62718b94b93a45d17f3cc376e1c7babe127d2259c",
+                            "minotari_node-metrics": "d3ae742fa29c951e3512c6fb8c32f15377582464c2a2ca77dbad5ff67447c697",
+                            "minotari_offline_signer": "934168b6ae5353c653cb2b07cc9d056c3c3b7ef4313db267170a888d8bce7499"
                         },
                         "windows-x86_64": {
-                            "minotari_console_wallet.exe": "315d1b64cb31cb0945393982d4cd93dc41a0594a24b5a35f524656f788fd38c0",
-                            "minotari_merge_mining_proxy.exe": "de85d7e498bb9da0a238aa52d65427b48e5fc81d1c2e10de7179b448b600c975",
-                            "minotari_miner.exe": "24130fb4e901c57ad5250bdd2f402ac4d1152256839dc362e92b5ebdfbde5807",
-                            "minotari_node.exe": "0b0e0de65f7420140bac75412c5da1f13c96d6dcf10fb41596bb30ab7d4edc69",
-                            "minotari_offline_signer.exe": "961baa512308831365f3ecba05579a48fa28c753178eb0a34217e031de926e48"
+                            "minotari_console_wallet.exe": "54fa68accf5197b13f89344038e70eb8ed5ee45816cff57c128ea7ea0120c26b",
+                            "minotari_merge_mining_proxy.exe": "45b6899a783d3445cf2623e28b9ed5b1a609fea668f7196f553ddf84ea97508e",
+                            "minotari_miner.exe": "8122e1d548be8f1daf063fd153ebe46cb4d47070cc84cba8629b327b4c229ca6",
+                            "minotari_node.exe": "9b1638ec17f4cfa3adc89a7c81cedcb9d30bae226e4e3789766068dab6591b87",
+                            "minotari_offline_signer.exe": "08dcf5369f0ac955800e7a326e0ce6e790e26f9bbf3e08f7d7e52f107172b6cf"
                         },
                         "macos-x86_64": {
-                            "minotari_console_wallet": "60478a7d521ccb4d8944a8ddbca86dfd20f941226b178031c433f8f4a2cf8497",
-                            "minotari_merge_mining_proxy": "7dc63841f2e2e024194a962e2d51fb88692c63d97c1d06b7ab86f423a9bdc3f5",
-                            "minotari_miner": "6967163f31a599a55219639fbed25c8a275570a4514c8c80ece6df7aab265c12",
-                            "minotari_node": "c820e12a80caf18c15eeb74515bbff1cf3a62ab10136af0ba1fda48784f45188",
-                            "minotari_offline_signer": "162f76cd84e0703dcd42d39e8e03acd4be554a16825d740c20eb2b890299947f"
+                            "minotari_console_wallet": "57bd1a14e5595798823b2a8f55cd02c685a77fdb7ad851f9a3d64353a63d58fc",
+                            "minotari_merge_mining_proxy": "6cb6993749067bc90b79f92dc7f6ec52e3159be679a344ac2deac9ff8b13ecd9",
+                            "minotari_miner": "aef6ddcbd5b44b588c559bd7bda3be6fd8283ae8d6ddcc75ce5f41ec369c6f40",
+                            "minotari_node": "164b261bcc8e43eb67d4863b552671454736a57185573cf676d4f9935ad0aec1",
+                            "minotari_offline_signer": "692e70ea4fa727b8ddad8cddf9e9ebf29134bf5b2ac113d53e3e576c691e4e30"
                         },
                         "macos-aarch64": {
-                            "minotari_console_wallet": "f51583c3ae747195a3f7ce7229d4eadbe6be2ef903dc609f2d14fe88ad13d10f",
-                            "minotari_merge_mining_proxy": "87f95b08181fb923fcf07255033b9dcc2fea39f3cf282b92075fe1af8f6b2f43",
-                            "minotari_miner": "0d4a34433dd8309187906614f37f6f2c1711ecd6e940a8279d581ddb5f5d6159",
-                            "minotari_node": "2cdde7748993afca9b66da19a31b5566ac4e9ede736305e60effbc93155a17d9",
-                            "minotari_offline_signer": "5f8771250b38e98cf880d134c36136f7324dc607226d5d36bc7313ffa777fb4b"
+                            "minotari_console_wallet": "91f51cc4b3076faa3c8863e1f0fce9cf8004dfc9e0e3b897b154893aab0cf88c",
+                            "minotari_merge_mining_proxy": "360e8fb60fab02e2c68f03dd1d194138cd15e2afb22ba623ec40398c4867dde3",
+                            "minotari_miner": "e2b31eea9499d54d9d507523fc48ce092dfddb6cc92b98dca8193dd58498d40b",
+                            "minotari_node": "d2740d6cee98d257a1d68e46f907c04673add757a72e684f60f272caf949e0d9",
+                            "minotari_offline_signer": "1774f9fa143b8a1837ebf93435e8be1458a15040f2dc11dc4c3f8ca5a518fe87"
                         }
                     }
                 },
                 "esme": {
                     "platforms": {
                         "linux-x86_64": {
-                            "minotari_console_wallet": "406886118918090b248bcc305da4c96508086adae77cffa93a942edb5fba95c6",
-                            "minotari_merge_mining_proxy": "0c2f804da0163286f29bf688c66b83131ff8a81b01974201889eafe33246fb0b",
-                            "minotari_miner": "5918bc38f9f2bbbbd2fbbcfbec9d79b15423f2e9b8e438055a39ae8802b7f042",
-                            "minotari_node": "dba72aac9e0561d69dc53b7be88ea3de18a36f60f6bfb835c17d1edacf0298e5",
-                            "minotari_node-metrics": "a85329ba0c7cd6143f05d76e93ca57b4f308272e582e0ed0b11b9ec5b394f6ba",
-                            "minotari_offline_signer": "9ab7e716b9fc1f228bebb2f177fe2ea4609d3ef8c96f526d6f3ce720c8ad5363"
+                            "minotari_console_wallet": "86591e8765562f99dcd52f860cadab2652af5a050152c300c4855c886c883364",
+                            "minotari_merge_mining_proxy": "220b03598a002ddd6604795bd84ce81db79dcd5eb00713a1fd0e31a3191f97df",
+                            "minotari_miner": "934fdff3927d4701a483e56cc3f20ad565617f59c0e6e96b866867d61aa082eb",
+                            "minotari_node": "60664092e778c6da9a38baea030c70a0411ccc214ff27f37bf6f8ee21024e613",
+                            "minotari_node-metrics": "692e8fb6d619bd3b48fc94968298f428cd4df2964aa7bc985e3ce8cbd8ed1029",
+                            "minotari_offline_signer": "47485a7b2615697763f8c5a05a3f12ba18d52c7519d51f62615493a09c93a235"
                         },
                         "windows-x86_64": {
-                            "minotari_console_wallet.exe": "da8f1c0064b38d14682e0893d58e3b26cbdaab8a695c6e3952e2aaee73354f8a",
-                            "minotari_merge_mining_proxy.exe": "4789be82562939a42012b37cc5329ee5bf08cd52db7804abf463a7c7a44ea73b",
-                            "minotari_miner.exe": "6ab114fc993a101dab84b70d981eb88897383c86ad079c32cda784cf9694521f",
-                            "minotari_node.exe": "7d6387b0d7a2e3e10885f682801bee7dce715e8ff960cf90d387eed6b5d2a4d2",
-                            "minotari_offline_signer.exe": "07c72fe1044b037e8c519ced3fe6a5372363ab07ec505ed6d2acfe62ccce286a"
+                            "minotari_console_wallet.exe": "879e5bd92661801a1c75675f2779e22da7b2b20763fe188d13233d59f638a5b8",
+                            "minotari_merge_mining_proxy.exe": "c64736adbfa02802e459f3a246fd27895c69f74493e2bdb0880350fb10aa67c7",
+                            "minotari_miner.exe": "2b554a23c6b4c1a6d0c94b2830181797fcfea20c77e27b457e0ea1d16eb8619a",
+                            "minotari_node.exe": "3c825439bac85d3f7782e3085ffc10803d235f898a1cf7a0275d8e84337069d1",
+                            "minotari_offline_signer.exe": "ea3ec674d990452c5c65fe9d756ad89550b3eb227a3498d7a905b72f5e8e7ee3"
                         },
                         "macos-x86_64": {
-                            "minotari_console_wallet": "bf6800990125dd236838d491373ddca8f12f056da1bb62a54e6f4f9f39be7f2e",
-                            "minotari_merge_mining_proxy": "f54c6eeacee28c73691cc2c5a4b02b29d6e2093265c72e484cab815a97533f84",
-                            "minotari_miner": "84fa0b26ac59f46711807fe2e877f91180827b3f36152bbedbac49e14b86c5e5",
-                            "minotari_node": "fa6ae5a8a51852acbb3a8a07ca31b3f3cc9661f899ae298e3acafd5e6afb693b",
-                            "minotari_offline_signer": "d6fc80058ac5fc490f3e4500e9925dfb8a49b175c2b09209c937c9af72372a82"
+                            "minotari_console_wallet": "4b431a43c8145e633f1072b1c8075d1597dcd15a61b1632c68f45a5a5b646992",
+                            "minotari_merge_mining_proxy": "f3d8262c41e8ff944fd73b3bfb5e115d4e9e0fdd044c62e94e26055c8189e3e3",
+                            "minotari_miner": "f9d66f2c858e19acbbaa24bee24e0485820318b0028425688e5d19f773324848",
+                            "minotari_node": "cae53abdd72cc8cb808810bafd1f7198a995bcf7bbfc66e3fe694fa8f9cc1e6d",
+                            "minotari_offline_signer": "eb5762823db84b9d5571ccb207abbbd2a138563f20c1c25795efcfcc48adca6c"
                         },
                         "macos-aarch64": {
-                            "minotari_console_wallet": "55c8374760277992d5518208c9f33b35211e6cd7783ce865a5d709d0b4638a42",
-                            "minotari_merge_mining_proxy": "8b22368dfcda265985504240f397918dea61d2092604a03ab8f8f90a5ad58489",
-                            "minotari_miner": "2e0e99d5fd1cb60916bbf9bac57d67050a4d961044148de86da4db3a4c8a414a",
-                            "minotari_node": "71c0a462c662b0f0fc4efcd27d30ffa2f4590d043c3bc003b59e69e39e471092",
-                            "minotari_offline_signer": "1c2c55744d0b76c4c34cc928f5ac7854928da19c02d0dd1ff8f9d1c953e341b2"
+                            "minotari_console_wallet": "cb16bdc30d41f2178261a9fa94e837027a6633e00e64035bb3b3407099aef3d6",
+                            "minotari_merge_mining_proxy": "ab8cc7c6271274aa0b77a84bf8d15666e48cbc7904f816a408e685a0368fcd3a",
+                            "minotari_miner": "ef47a9ca02babf1e2b06686ac8f62f54f2e7288367afc1345f6ef6477a2e1620",
+                            "minotari_node": "34440279fe1ddb4796866d831b3c3e73142fda307d99db27e895fd8556e0286a",
+                            "minotari_offline_signer": "75881b5712e8064276ce783e0bfdc44c376c6040a5f43760dbc1e06bb9859390"
                         }
                     }
                 }
             }
         },
         "wallet": {
-            "version": "6.3.0-pre.2 | e5635bf",
+            "version": "6.3.0 | c0055e8",
             "networks": {
                 "mainnet": {
                     "platforms": {
                         "linux-x86_64": {
-                            "minotari_console_wallet": "89e140b5dc41136e26f963662a0a44d8692fc6038767adfade177da0d1b236e4",
-                            "minotari_merge_mining_proxy": "6d9743cdfc2687656dda207cce6245ffe325b90ceb7cc03c58c2ec860a61f65d",
-                            "minotari_miner": "de734c0a0d28e5fe287a9d1ccef8f8f78d73b1fc26067aea6611e98a779008a6",
-                            "minotari_node": "bb4b5fb3839b4d5e07e128e66ecd3f68da1007fc6fa0fe4be1ed493a45ae98f8",
-                            "minotari_node-metrics": "3af9031413b4cba05f18c29e71c1370844d2808285cb84cf21d71bbbcd84ed77",
-                            "minotari_offline_signer": "ebe7fe248525f866931e61bd46ea047ce13356cdf80f4cec13964d59399bd2df"
+                            "minotari_console_wallet": "b6e1b93f16cf00ca142f924687526810c412609a56490f813d50a38b081b9243",
+                            "minotari_merge_mining_proxy": "d29c290ca8b470996fb4b1cfa3fdc393256bb1139564dcaccda3a2388614127d",
+                            "minotari_miner": "eb61de91dd748101955b5df24650f318044fd262b77c6177e0dd285d73b8449a",
+                            "minotari_node": "79b5d5a35696007afb7ab7b62718b94b93a45d17f3cc376e1c7babe127d2259c",
+                            "minotari_node-metrics": "d3ae742fa29c951e3512c6fb8c32f15377582464c2a2ca77dbad5ff67447c697",
+                            "minotari_offline_signer": "934168b6ae5353c653cb2b07cc9d056c3c3b7ef4313db267170a888d8bce7499"
                         },
                         "windows-x86_64": {
-                            "minotari_console_wallet.exe": "315d1b64cb31cb0945393982d4cd93dc41a0594a24b5a35f524656f788fd38c0",
-                            "minotari_merge_mining_proxy.exe": "de85d7e498bb9da0a238aa52d65427b48e5fc81d1c2e10de7179b448b600c975",
-                            "minotari_miner.exe": "24130fb4e901c57ad5250bdd2f402ac4d1152256839dc362e92b5ebdfbde5807",
-                            "minotari_node.exe": "0b0e0de65f7420140bac75412c5da1f13c96d6dcf10fb41596bb30ab7d4edc69",
-                            "minotari_offline_signer.exe": "961baa512308831365f3ecba05579a48fa28c753178eb0a34217e031de926e48"
+                            "minotari_console_wallet.exe": "54fa68accf5197b13f89344038e70eb8ed5ee45816cff57c128ea7ea0120c26b",
+                            "minotari_merge_mining_proxy.exe": "45b6899a783d3445cf2623e28b9ed5b1a609fea668f7196f553ddf84ea97508e",
+                            "minotari_miner.exe": "8122e1d548be8f1daf063fd153ebe46cb4d47070cc84cba8629b327b4c229ca6",
+                            "minotari_node.exe": "9b1638ec17f4cfa3adc89a7c81cedcb9d30bae226e4e3789766068dab6591b87",
+                            "minotari_offline_signer.exe": "08dcf5369f0ac955800e7a326e0ce6e790e26f9bbf3e08f7d7e52f107172b6cf"
                         },
                         "macos-x86_64": {
-                            "minotari_console_wallet": "60478a7d521ccb4d8944a8ddbca86dfd20f941226b178031c433f8f4a2cf8497",
-                            "minotari_merge_mining_proxy": "7dc63841f2e2e024194a962e2d51fb88692c63d97c1d06b7ab86f423a9bdc3f5",
-                            "minotari_miner": "6967163f31a599a55219639fbed25c8a275570a4514c8c80ece6df7aab265c12",
-                            "minotari_node": "c820e12a80caf18c15eeb74515bbff1cf3a62ab10136af0ba1fda48784f45188",
-                            "minotari_offline_signer": "162f76cd84e0703dcd42d39e8e03acd4be554a16825d740c20eb2b890299947f"
+                            "minotari_console_wallet": "57bd1a14e5595798823b2a8f55cd02c685a77fdb7ad851f9a3d64353a63d58fc",
+                            "minotari_merge_mining_proxy": "6cb6993749067bc90b79f92dc7f6ec52e3159be679a344ac2deac9ff8b13ecd9",
+                            "minotari_miner": "aef6ddcbd5b44b588c559bd7bda3be6fd8283ae8d6ddcc75ce5f41ec369c6f40",
+                            "minotari_node": "164b261bcc8e43eb67d4863b552671454736a57185573cf676d4f9935ad0aec1",
+                            "minotari_offline_signer": "692e70ea4fa727b8ddad8cddf9e9ebf29134bf5b2ac113d53e3e576c691e4e30"
                         },
                         "macos-aarch64": {
-                            "minotari_console_wallet": "f51583c3ae747195a3f7ce7229d4eadbe6be2ef903dc609f2d14fe88ad13d10f",
-                            "minotari_merge_mining_proxy": "87f95b08181fb923fcf07255033b9dcc2fea39f3cf282b92075fe1af8f6b2f43",
-                            "minotari_miner": "0d4a34433dd8309187906614f37f6f2c1711ecd6e940a8279d581ddb5f5d6159",
-                            "minotari_node": "2cdde7748993afca9b66da19a31b5566ac4e9ede736305e60effbc93155a17d9",
-                            "minotari_offline_signer": "5f8771250b38e98cf880d134c36136f7324dc607226d5d36bc7313ffa777fb4b"
+                            "minotari_console_wallet": "91f51cc4b3076faa3c8863e1f0fce9cf8004dfc9e0e3b897b154893aab0cf88c",
+                            "minotari_merge_mining_proxy": "360e8fb60fab02e2c68f03dd1d194138cd15e2afb22ba623ec40398c4867dde3",
+                            "minotari_miner": "e2b31eea9499d54d9d507523fc48ce092dfddb6cc92b98dca8193dd58498d40b",
+                            "minotari_node": "d2740d6cee98d257a1d68e46f907c04673add757a72e684f60f272caf949e0d9",
+                            "minotari_offline_signer": "1774f9fa143b8a1837ebf93435e8be1458a15040f2dc11dc4c3f8ca5a518fe87"
                         }
                     }
                 },
                 "esme": {
                     "platforms": {
                         "linux-x86_64": {
-                            "minotari_console_wallet": "406886118918090b248bcc305da4c96508086adae77cffa93a942edb5fba95c6",
-                            "minotari_merge_mining_proxy": "0c2f804da0163286f29bf688c66b83131ff8a81b01974201889eafe33246fb0b",
-                            "minotari_miner": "5918bc38f9f2bbbbd2fbbcfbec9d79b15423f2e9b8e438055a39ae8802b7f042",
-                            "minotari_node": "dba72aac9e0561d69dc53b7be88ea3de18a36f60f6bfb835c17d1edacf0298e5",
-                            "minotari_node-metrics": "a85329ba0c7cd6143f05d76e93ca57b4f308272e582e0ed0b11b9ec5b394f6ba",
-                            "minotari_offline_signer": "9ab7e716b9fc1f228bebb2f177fe2ea4609d3ef8c96f526d6f3ce720c8ad5363"
+                            "minotari_console_wallet": "86591e8765562f99dcd52f860cadab2652af5a050152c300c4855c886c883364",
+                            "minotari_merge_mining_proxy": "220b03598a002ddd6604795bd84ce81db79dcd5eb00713a1fd0e31a3191f97df",
+                            "minotari_miner": "934fdff3927d4701a483e56cc3f20ad565617f59c0e6e96b866867d61aa082eb",
+                            "minotari_node": "60664092e778c6da9a38baea030c70a0411ccc214ff27f37bf6f8ee21024e613",
+                            "minotari_node-metrics": "692e8fb6d619bd3b48fc94968298f428cd4df2964aa7bc985e3ce8cbd8ed1029",
+                            "minotari_offline_signer": "47485a7b2615697763f8c5a05a3f12ba18d52c7519d51f62615493a09c93a235"
                         },
                         "windows-x86_64": {
-                            "minotari_console_wallet.exe": "da8f1c0064b38d14682e0893d58e3b26cbdaab8a695c6e3952e2aaee73354f8a",
-                            "minotari_merge_mining_proxy.exe": "4789be82562939a42012b37cc5329ee5bf08cd52db7804abf463a7c7a44ea73b",
-                            "minotari_miner.exe": "6ab114fc993a101dab84b70d981eb88897383c86ad079c32cda784cf9694521f",
-                            "minotari_node.exe": "7d6387b0d7a2e3e10885f682801bee7dce715e8ff960cf90d387eed6b5d2a4d2",
-                            "minotari_offline_signer.exe": "07c72fe1044b037e8c519ced3fe6a5372363ab07ec505ed6d2acfe62ccce286a"
+                            "minotari_console_wallet.exe": "879e5bd92661801a1c75675f2779e22da7b2b20763fe188d13233d59f638a5b8",
+                            "minotari_merge_mining_proxy.exe": "c64736adbfa02802e459f3a246fd27895c69f74493e2bdb0880350fb10aa67c7",
+                            "minotari_miner.exe": "2b554a23c6b4c1a6d0c94b2830181797fcfea20c77e27b457e0ea1d16eb8619a",
+                            "minotari_node.exe": "3c825439bac85d3f7782e3085ffc10803d235f898a1cf7a0275d8e84337069d1",
+                            "minotari_offline_signer.exe": "ea3ec674d990452c5c65fe9d756ad89550b3eb227a3498d7a905b72f5e8e7ee3"
                         },
                         "macos-x86_64": {
-                            "minotari_console_wallet": "bf6800990125dd236838d491373ddca8f12f056da1bb62a54e6f4f9f39be7f2e",
-                            "minotari_merge_mining_proxy": "f54c6eeacee28c73691cc2c5a4b02b29d6e2093265c72e484cab815a97533f84",
-                            "minotari_miner": "84fa0b26ac59f46711807fe2e877f91180827b3f36152bbedbac49e14b86c5e5",
-                            "minotari_node": "fa6ae5a8a51852acbb3a8a07ca31b3f3cc9661f899ae298e3acafd5e6afb693b",
-                            "minotari_offline_signer": "d6fc80058ac5fc490f3e4500e9925dfb8a49b175c2b09209c937c9af72372a82"
+                            "minotari_console_wallet": "4b431a43c8145e633f1072b1c8075d1597dcd15a61b1632c68f45a5a5b646992",
+                            "minotari_merge_mining_proxy": "f3d8262c41e8ff944fd73b3bfb5e115d4e9e0fdd044c62e94e26055c8189e3e3",
+                            "minotari_miner": "f9d66f2c858e19acbbaa24bee24e0485820318b0028425688e5d19f773324848",
+                            "minotari_node": "cae53abdd72cc8cb808810bafd1f7198a995bcf7bbfc66e3fe694fa8f9cc1e6d",
+                            "minotari_offline_signer": "eb5762823db84b9d5571ccb207abbbd2a138563f20c1c25795efcfcc48adca6c"
                         },
                         "macos-aarch64": {
-                            "minotari_console_wallet": "55c8374760277992d5518208c9f33b35211e6cd7783ce865a5d709d0b4638a42",
-                            "minotari_merge_mining_proxy": "8b22368dfcda265985504240f397918dea61d2092604a03ab8f8f90a5ad58489",
-                            "minotari_miner": "2e0e99d5fd1cb60916bbf9bac57d67050a4d961044148de86da4db3a4c8a414a",
-                            "minotari_node": "71c0a462c662b0f0fc4efcd27d30ffa2f4590d043c3bc003b59e69e39e471092",
-                            "minotari_offline_signer": "1c2c55744d0b76c4c34cc928f5ac7854928da19c02d0dd1ff8f9d1c953e341b2"
+                            "minotari_console_wallet": "cb16bdc30d41f2178261a9fa94e837027a6633e00e64035bb3b3407099aef3d6",
+                            "minotari_merge_mining_proxy": "ab8cc7c6271274aa0b77a84bf8d15666e48cbc7904f816a408e685a0368fcd3a",
+                            "minotari_miner": "ef47a9ca02babf1e2b06686ac8f62f54f2e7288367afc1345f6ef6477a2e1620",
+                            "minotari_node": "34440279fe1ddb4796866d831b3c3e73142fda307d99db27e895fd8556e0286a",
+                            "minotari_offline_signer": "75881b5712e8064276ce783e0bfdc44c376c6040a5f43760dbc1e06bb9859390"
                         }
                     }
                 }
