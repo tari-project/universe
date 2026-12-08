@@ -40,7 +40,7 @@ use std::{
 };
 
 use log::{error, info, warn};
-use r2d2_sqlite::rusqlite::{Connection, OpenFlags};
+use rusqlite::{Connection, OpenFlags};
 use tari_common::configuration::Network;
 use tari_common_types::seeds::mnemonic::{Mnemonic, MnemonicLanguage};
 use tari_crypto::tari_utilities::{ByteArray, SafePassword};

@@ -30,10 +30,10 @@ use async_trait::async_trait;
 use chrono::{NaiveDateTime, TimeZone, Utc};
 use futures::StreamExt;
 use log::{error, info, warn};
-use minotari_node_grpc_client::BaseNodeGrpcClient;
 use minotari_node_grpc_client::grpc::{
     Empty, GetNetworkStateRequest, ListHeadersRequest, SyncProgressResponse, SyncState,
 };
+use minotari_node_grpc_client::{BaseNodeGrpcClient, GrpcClientConfig};
 use minotari_node_wallet_client::BaseNodeWalletClient;
 use serde::Serialize;
 use std::collections::HashMap;
@@ -182,9 +182,10 @@ impl NodeAdapterService {
             };
             (status, 1)
         } else {
-            let mut grpc_client = BaseNodeGrpcClient::connect(self.connection_address.clone())
-                .await
-                .map_err(|_| NodeStatusMonitorError::NodeNotStarted)?;
+            let mut grpc_client =
+                BaseNodeGrpcClient::connect(&self.connection_address, &GrpcClientConfig::default())
+                    .await
+                    .map_err(|_| NodeStatusMonitorError::NodeNotStarted)?;
             let res = grpc_client
                 .get_network_state(GetNetworkStateRequest {})
                 .await
@@ -229,9 +230,10 @@ impl NodeAdapterService {
 
     pub async fn get_recent_block_stats(&self, limit: u64) -> Result<Vec<LocalBlockStats>, Error> {
         let limit = limit.min(100);
-        let mut grpc_client = BaseNodeGrpcClient::connect(self.connection_address.clone())
-            .await
-            .map_err(|e| anyhow!("Failed to connect to gRPC: {e}"))?;
+        let mut grpc_client =
+            BaseNodeGrpcClient::connect(&self.connection_address, &GrpcClientConfig::default())
+                .await
+                .map_err(|e| anyhow!("Failed to connect to gRPC: {e}"))?;
 
         let request = ListHeadersRequest {
             from_height: 0,
@@ -283,7 +285,9 @@ impl NodeAdapterService {
     }
 
     pub async fn get_identity(&self) -> Result<NodeIdentity, Error> {
-        let mut client = BaseNodeGrpcClient::connect(self.connection_address.clone()).await?;
+        let mut client =
+            BaseNodeGrpcClient::connect(&self.connection_address, &GrpcClientConfig::default())
+                .await?;
         let id = client.identify(Empty {}).await?;
         let res = id.into_inner();
 
@@ -307,7 +311,7 @@ impl NodeAdapterService {
             None
         } else {
             Some(
-                BaseNodeGrpcClient::connect(self.connection_address.clone())
+                BaseNodeGrpcClient::connect(&self.connection_address, &GrpcClientConfig::default())
                     .await
                     .map_err(|_e| NodeStatusMonitorError::NodeNotStarted)?,
             )
@@ -374,7 +378,9 @@ impl NodeAdapterService {
     }
 
     pub async fn list_connected_peers(&self) -> Result<Vec<String>, anyhow::Error> {
-        let mut client = BaseNodeGrpcClient::connect(self.connection_address.clone()).await?;
+        let mut client =
+            BaseNodeGrpcClient::connect(&self.connection_address, &GrpcClientConfig::default())
+                .await?;
         let peers_list = client
             .list_connected_peers(Empty {})
             .await

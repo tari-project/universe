@@ -55,16 +55,16 @@ tauri-remote-ui = { path = "tauri-remote-ui-patched", optional = true }
 log = "0.4.22"
 log4rs = "1.3.0"
 mime_guess = "2"
-minotari_node_grpc_client = "=6.3.0-pre.2"
-minotari_node_wallet_client = "=6.3.0-pre.2"
-minotari-wallet = { package = "minotari", git = "https://github.com/tari-project/minotari-cli.git", rev = "e695b6f4ae6568c1eac64cb99ef76580700efa58" }
+minotari_node_grpc_client = "=6.3.0"
+minotari_node_wallet_client = "=6.3.0"
+minotari-wallet = { package = "minotari", git = "https://github.com/tari-project/minotari-cli.git", tag = "v0.6.0" }
 monero-address-creator = { git = "https://github.com/tari-project/monero-address-creator.git", rev = "6129ca0" }
 nix = { version = "0.29.0", features = ["signal"] }
 nvml-wrapper = "0.10.0"
 open = "5"
 psp = { git = "https://github.com/tari-project/psp.git", rev = "ddef0c6" }
 r2d2 = "0.8.10"
-r2d2_sqlite = "0.34.0"
+rusqlite = "0.43"
 rand = "0.10.1"
 regex = "1.10.5"
 reqwest = { version = "0.12.5", features = ["stream", "json", "multipart"] }
@@ -90,27 +90,27 @@ sys-locale = "0.3.1"
 sysinfo = "0.31.2"
 tempfile = "3.10"
 tar = "0.4.26"
-tari_common = "=6.3.0-pre.2"
-tari_common_types = "=6.3.0-pre.2"
+tari_common = "=6.3.0"
+tari_common_types = "=6.3.0"
 tari_crypto = "0.24.1"
-tari_shutdown = "=6.3.0-pre.2"
-tari_transaction_components = "=6.3.0-pre.2"
+tari_shutdown = "=6.3.0"
+tari_transaction_components = "=6.3.0"
 tari_utilities = "0.10.0"
 # tari-ootle v0.57.0 (wallet crates 0.59.0). Exact rev: playwright/helpers/l2/install.ts reads it.
-tari_ootle_common_types = { git = "https://github.com/tari-project/tari-ootle.git", rev = "015986c1e60e7303747b9ddf514d6f5de365bf3e" }
-tari_ootle_wallet_sdk = { git = "https://github.com/tari-project/tari-ootle.git", rev = "015986c1e60e7303747b9ddf514d6f5de365bf3e" }
-tari_ootle_wallet_sdk_services = { git = "https://github.com/tari-project/tari-ootle.git", rev = "015986c1e60e7303747b9ddf514d6f5de365bf3e", features = [
+tari_ootle_common_types = { git = "https://github.com/tari-project/tari-ootle.git", rev = "1413d2a1ee6cd92ac6c63d46c63d55bfd3cace26" }
+tari_ootle_wallet_sdk = { git = "https://github.com/tari-project/tari-ootle.git", rev = "1413d2a1ee6cd92ac6c63d46c63d55bfd3cace26" }
+tari_ootle_wallet_sdk_services = { git = "https://github.com/tari-project/tari-ootle.git", rev = "1413d2a1ee6cd92ac6c63d46c63d55bfd3cace26", features = [
   "indexer_client",
 ] }
-tari_ootle_wallet_storage_sqlite = { git = "https://github.com/tari-project/tari-ootle.git", rev = "015986c1e60e7303747b9ddf514d6f5de365bf3e" }
-tari_ootle_transaction = { git = "https://github.com/tari-project/tari-ootle.git", rev = "015986c1e60e7303747b9ddf514d6f5de365bf3e" }
-tari_engine_types = { git = "https://github.com/tari-project/tari-ootle.git", rev = "015986c1e60e7303747b9ddf514d6f5de365bf3e" }
-tari_template_lib = { git = "https://github.com/tari-project/tari-ootle.git", rev = "015986c1e60e7303747b9ddf514d6f5de365bf3e" }
+tari_ootle_wallet_storage_sqlite = { git = "https://github.com/tari-project/tari-ootle.git", rev = "1413d2a1ee6cd92ac6c63d46c63d55bfd3cace26" }
+tari_ootle_transaction = { git = "https://github.com/tari-project/tari-ootle.git", rev = "1413d2a1ee6cd92ac6c63d46c63d55bfd3cace26" }
+tari_engine_types = { git = "https://github.com/tari-project/tari-ootle.git", rev = "1413d2a1ee6cd92ac6c63d46c63d55bfd3cace26" }
+tari_template_lib = { git = "https://github.com/tari-project/tari-ootle.git", rev = "1413d2a1ee6cd92ac6c63d46c63d55bfd3cace26" }
 # Converts the L1 burn proof file into the Ootle claim proof. No `execution`, which pulls in the engine.
-tari_ootle_app_utilities = { git = "https://github.com/tari-project/tari-ootle.git", rev = "015986c1e60e7303747b9ddf514d6f5de365bf3e", default-features = false }
+tari_ootle_app_utilities = { git = "https://github.com/tari-project/tari-ootle.git", rev = "1413d2a1ee6cd92ac6c63d46c63d55bfd3cace26", default-features = false }
 # Ootle's tari_sidechain: its CompleteClaimBurnProof reads the proof files minotari writes
 # with the published tari_sidechain (same JSON).
-tari_sidechain = { git = "https://github.com/tari-project/tari-ootle.git", rev = "015986c1e60e7303747b9ddf514d6f5de365bf3e" }
+tari_sidechain = { git = "https://github.com/tari-project/tari-ootle.git", rev = "1413d2a1ee6cd92ac6c63d46c63d55bfd3cace26" }
 tauri = { version = "2", features = [
   "protocol-asset",
   "isolation",
@@ -160,7 +160,7 @@ liblzma-sys = { version = "0.4", features = ["static"] }
 
 [target.'cfg(windows)'.dependencies]
 device_query = "2.1.0"
-libsqlite3-sys = { version = "0.37.0", features = [
+libsqlite3-sys = { version = "0.40.0", features = [
   "bundled",
 ] } # Required for tari_wallet
 openssl = { version = "0.10", features = [
@@ -183,9 +183,9 @@ winreg = "0.52.0"
 [dev-dependencies]
 mockall = "0.13"
 serial_test = "3.0"
-tari_script = "=6.3.0-pre.2"
+tari_script = "=6.3.0"
 test-case = "3.3"
 tokio-test = "0.4"
 wiremock = "0.6"
 # The published tari_sidechain minotari writes burn proofs with, to build test proofs.
-tari_sidechain_l1 = { package = "tari_sidechain", version = "8.0.0" }
+tari_sidechain_l1 = { package = "tari_sidechain", version = "9.0" }
