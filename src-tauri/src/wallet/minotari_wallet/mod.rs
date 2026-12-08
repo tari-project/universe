@@ -79,8 +79,9 @@ use crate::{
 };
 use anyhow::Context;
 use log::{error, info, warn};
+use minotari_wallet::db::SqliteConnectionManager;
 use minotari_wallet::{
-    DisplayedTransaction, PauseReason, ProcessingEvent, ScanMode, ScanStatusEvent, Scanner,
+    DisplayedTransaction, EventReceiver, ProcessingEvent, ScanMode, ScanStatusEvent, Scanner,
     TransactionHistoryService,
     db::{
         AccountBalance, AccountRow, CompletedTransactionStatus, DbBurnProof, fetch_unspent_outputs,
@@ -112,8 +113,8 @@ use minotari_wallet::{
     },
 };
 use r2d2::PooledConnection;
-use r2d2_sqlite::rusqlite::{OptionalExtension, params};
-use r2d2_sqlite::{SqliteConnectionManager, rusqlite::Connection};
+use rusqlite::Connection;
+use rusqlite::{OptionalExtension, params};
 use serde::Serialize;
 use std::{
     collections::{HashMap, HashSet},
@@ -537,7 +538,7 @@ impl MinotariWalletManager {
             Self::burn_proofs_dir()?,
             wallet_network(),
             REQUIRED_CONFIRMATIONS,
-        )
+        )?
         .run(shutdown_rx);
         *INSTANCE.burn_proof_handle.write().await = Some(handle);
         info!(target: LOG_TARGET, "Burn proof worker spawned.");
@@ -1049,10 +1050,7 @@ impl MinotariWalletManager {
         )?)
     }
 
-    async fn process_scan_events(
-        mut rx: tokio::sync::mpsc::UnboundedReceiver<ProcessingEvent>,
-        generation: u64,
-    ) {
+    async fn process_scan_events(mut rx: EventReceiver, generation: u64) {
         while let Some(event) = rx.recv().await {
             // A superseded loop's blocks and balances belong to a wallet that no
             // longer exists. Keep draining so the scan future is not left writing
@@ -1275,22 +1273,20 @@ impl MinotariWalletManager {
                 );
             }
             ScanStatusEvent::MoreBlocksAvailable { .. } => {}
-            // A cycle that hit its block limit ends with `MaxBlocksReached` (a caught-up one
+            // A cycle that hit its block limit ends with `BudgetExhausted` (a caught-up one
             // with `Completed`): the loop starts the next at once, so it isn't a stall.
-            ScanStatusEvent::Paused {
+            ScanStatusEvent::BudgetExhausted {
                 last_scanned_height,
-                reason: PauseReason::MaxBlocksReached { limit },
+                tip_height,
                 ..
             } => {
-                let tip_height = Self::get_chain_tip_height().unwrap_or(0);
                 info!(
                     target: LOG_TARGET_STATUSES,
-                    "Scan cycle of {limit} blocks done at height {last_scanned_height} of {tip_height}, starting the next cycle"
+                    "Scan cycle of {SCAN_MAX_BLOCKS_PER_CYCLE} blocks done at height {last_scanned_height} of {tip_height}, starting the next cycle"
                 );
             }
-            ScanStatusEvent::Paused {
+            ScanStatusEvent::Cancelled {
                 last_scanned_height,
-                reason: PauseReason::Cancelled,
                 ..
             } => {
                 info!(
@@ -1686,7 +1682,7 @@ fn pending_burns(conn: &Connection) -> Result<Vec<(DbBurnProof, bool)>, anyhow::
             Some(ABANDONED_REASON) => {
                 abandoned.insert(id);
                 get_change_output_hash_for_request(conn, &pending_tx_id)?.is_some()
-                    && any_input_spent(conn, account_id, &serialized_transaction)?
+                    && any_input_spent(conn, account_id, &pending_tx_id, &serialized_transaction)?
             }
             _ => true,
         };
@@ -1709,13 +1705,14 @@ fn pending_burns(conn: &Connection) -> Result<Vec<(DbBurnProof, bool)>, anyhow::
 fn any_input_spent(
     conn: &Connection,
     account_id: i64,
+    request_id: &str,
     serialized_transaction: &[u8],
 ) -> Result<bool, anyhow::Error> {
     let Ok(transaction) = serde_json::from_slice::<Transaction>(serialized_transaction) else {
         return Ok(false);
     };
     for input in transaction.body().inputs() {
-        if get_output_spend(conn, account_id, &input.output_hash())?.is_some() {
+        if get_output_spend(conn, account_id, request_id, &input.output_hash())?.is_some() {
             return Ok(true);
         }
     }
@@ -1841,7 +1838,7 @@ mod tests {
         monitor::MAX_BROADCAST_ATTEMPTS,
         one_sided_transaction::Recipient,
     };
-    use r2d2_sqlite::rusqlite::named_params;
+    use rusqlite::named_params;
     use std::collections::HashSet;
     use tari_common::configuration::Network;
     use tari_common_types::seeds::cipher_seed::CipherSeed;
@@ -1850,7 +1847,8 @@ mod tests {
     use tari_transaction_components::consensus::ConsensusConstantsBuilder;
     use tari_transaction_components::key_manager::wallet_types::{SeedWordsWallet, WalletType};
     use tari_transaction_components::offline_signing::{
-        ConfirmationMode, PayloadSummary, present_payload_summary, sign_locked_transaction,
+        ConfirmationMode, PayloadKeyPolicy, PayloadSummary, present_payload_summary,
+        sign_locked_transaction,
     };
     use tari_transaction_components::rpc::models::{
         TxSubmissionRejectionReason, TxSubmissionResponse,
@@ -1861,6 +1859,13 @@ mod tests {
         MemoField, OutputFeatures, Transaction, TransactionInput, WalletOutput,
     };
     use zeroize::Zeroizing;
+
+    /// The network the tests sign for. minotari's wallet-core refuses to sign for any network
+    /// but the process-global one, which the first wallet-core call pins, so tests use that.
+    fn test_network() -> Network {
+        let _ = Network::set_current(Network::get_current_or_user_setting_or_default());
+        Network::get_current()
+    }
 
     const PASSWORD: &str = "pass";
 
@@ -1941,11 +1946,11 @@ mod tests {
             let seed = u8::try_from(i + 1).expect("few outputs");
             let hash = FixedHash::from([seed; 32]);
             let output = test_output(*value, seed);
-            insert_output(
+            let (output_id, _) = insert_output(
                 &conn,
                 account_id,
                 &PrivateKey::default(),
-                hash.to_vec(),
+                &hash,
                 &output,
                 100,
                 &hash,
@@ -1956,7 +1961,7 @@ mod tests {
                 false,
             )
             .expect("output");
-            mark_output_confirmed(&conn, &hash, 100, hash.as_slice()).expect("confirmed");
+            mark_output_confirmed(&conn, output_id, 100, hash.as_slice()).expect("confirmed");
         }
         (pool, account_id, dir)
     }
@@ -2031,7 +2036,7 @@ mod tests {
             pool.clone(),
             "test".to_string(),
             password.clone(),
-            Network::LocalNet,
+            test_network(),
             CONFIRMATION_WINDOW,
         )
         .expect("sender");
@@ -2039,7 +2044,7 @@ mod tests {
         let recipient = Recipient {
             address: sender
                 .account
-                .get_address(Network::LocalNet, &password)
+                .get_address(test_network(), &password)
                 .expect("address"),
             amount: MicroMinotari::from(amount),
             payment_id: payment_id.map(str::to_string),
@@ -2395,7 +2400,7 @@ mod tests {
             let own_address = get_account_by_name(&conn, "test")
                 .expect("account")
                 .expect("account exists")
-                .get_address(Network::LocalNet, &Zeroizing::new(PASSWORD.to_string()))
+                .get_address(test_network(), &Zeroizing::new(PASSWORD.to_string()))
                 .expect("address");
             let output_size = estimated_output_size_for_recipients(&[Recipient {
                 address: own_address.clone(),
@@ -2460,7 +2465,7 @@ mod tests {
                 seconds_to_lock: 300,
                 confirmation_window: CONFIRMATION_WINDOW,
             };
-            let Err(err) = create_burn_tx(&account, &mut conn, Network::LocalNet, PASSWORD, params)
+            let Err(err) = create_burn_tx(&account, &mut conn, test_network(), PASSWORD, params)
             else {
                 panic!("a burn of {amount} built without room for change");
             };
@@ -2637,13 +2642,13 @@ mod tests {
             pool.clone(),
             "test".to_string(),
             Zeroizing::new(password.to_string()),
-            Network::LocalNet,
+            test_network(),
             CONFIRMATION_WINDOW,
         )
         .expect("build sender");
         let address = sender
             .account
-            .get_address(Network::LocalNet, &Zeroizing::new(password.to_string()))
+            .get_address(test_network(), &Zeroizing::new(password.to_string()))
             .expect("recipient address");
 
         for payment_id in [None, Some("invoice-42")] {
@@ -2668,9 +2673,10 @@ mod tests {
             .expect("summary");
             let signed = sign_locked_transaction(
                 &key_manager,
-                ConsensusConstantsBuilder::new(Network::LocalNet).build(),
-                Network::LocalNet,
+                ConsensusConstantsBuilder::new(test_network()).build(),
+                test_network(),
                 summary.confirm(confirmation).expect("confirm"),
+                &PayloadKeyPolicy::default(),
             )
             .expect("sign transaction");
             let actual_fee = signed

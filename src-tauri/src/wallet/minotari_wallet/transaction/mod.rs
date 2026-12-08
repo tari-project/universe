@@ -38,7 +38,7 @@ use tari_transaction_components::{
     consensus::ConsensusManager,
     key_manager::KeyManager,
     offline_signing::{
-        ConfirmationMode, PayloadSummary,
+        ConfirmationMode, PayloadKeyPolicy, PayloadSummary,
         models::{PrepareOneSidedTransactionForSigningResult, SignedOneSidedTransactionResult},
         present_payload_summary, sign_locked_transaction,
     },
@@ -142,6 +142,7 @@ impl TransactionManager {
             rules.consensus_constants(0).clone(),
             network,
             summary.confirm(confirmation)?,
+            &PayloadKeyPolicy::default(),
         )
         .map_err(sign_error)?;
 
