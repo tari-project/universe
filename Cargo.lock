@@ -7673,7 +7673,7 @@ dependencies = [
 
 [[package]]
 name = "process-wrapper"
-version = "1.6.23"
+version = "1.6.24"
 dependencies = [
  "libc",
  "serde_json",
@@ -10236,7 +10236,7 @@ dependencies = [
 
 [[package]]
 name = "tari-universe"
-version = "1.6.23"
+version = "1.6.24"
 dependencies = [
  "anyhow",
  "async-trait",
