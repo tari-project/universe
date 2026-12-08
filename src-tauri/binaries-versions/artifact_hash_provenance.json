@@ -9,10 +9,10 @@
         "archive_sha256": "dbacf2dffc6532b7e82674caca12520030638fdf724323dd454f516dd3b8abfc",
         "checksum_source": "https://github.com/tari-project/TARI.Miner/releases/download/v1.1.8/SHA256SUMS.txt"
     },
-    "bridge-v0.4.2.zip": {
-        "url": "https://github.com/tari-project/wxtm-bridge-frontend/releases/download/v0.4.2/bridge-v0.4.2.zip",
-        "archive_sha256": "8d33b2e49eb7ca91684fe358db1aac1b07e4e3a87d0cae993c6f48b6a1aee97b",
-        "checksum_source": "https://github.com/tari-project/wxtm-bridge-frontend/releases/download/v0.4.2/bridge-v0.4.2.zip.sha256"
+    "bridge-v0.6.1.zip": {
+        "url": "https://github.com/tari-project/wxtm-bridge-frontend/releases/download/v0.6.1/bridge-v0.6.1.zip",
+        "archive_sha256": "9c0de254fd9c73f73d39ea6f2a674f965867d4a0887be7772c51ae56f28bc5de",
+        "checksum_source": "https://github.com/tari-project/wxtm-bridge-frontend/releases/download/v0.6.1/bridge-v0.6.1.zip.sha256"
     },
     "lolMiner_v1.98a_Lin64.tar.gz": {
         "url": "https://github.com/Lolliedieb/lolMiner-releases/releases/download/1.98a/lolMiner_v1.98a_Lin64.tar.gz",
@@ -24,45 +24,45 @@
         "archive_sha256": "f2bbda2d2255155d50935967b8c55105b9aeefbd27cda3e8d01beaf535a16762",
         "checksum_source": "https://api.github.com/repos/Lolliedieb/lolMiner-releases/releases/tags/1.98a"
     },
-    "tari_suite-6.3.0-pre.2-esme-e5635bf-linux-x86_64.zip": {
-        "url": "https://github.com/tari-project/tari/releases/download/v6.3.0-pre.2/tari_suite-6.3.0-pre.2-esme-e5635bf-linux-x86_64.zip",
-        "archive_sha256": "9b32d42382a138781f71567b2e4339b2ee904389df0f136359bf272c08cb2822",
-        "checksum_source": "https://github.com/tari-project/tari/releases/download/v6.3.0-pre.2/tari_suite-6.3.0-pre.2-esme-e5635bf-linux-x86_64.zip.sha256"
+    "tari_suite-6.3.0-esme-c0055e8-linux-x86_64.zip": {
+        "url": "https://github.com/tari-project/tari/releases/download/v6.3.0/tari_suite-6.3.0-esme-c0055e8-linux-x86_64.zip",
+        "archive_sha256": "7c94a50202e14b20c75c164f7caec5600c844cda492c1d869024bbc4d5d6817e",
+        "checksum_source": "https://github.com/tari-project/tari/releases/download/v6.3.0/tari_suite-6.3.0-esme-c0055e8-linux-x86_64.zip.sha256"
     },
-    "tari_suite-6.3.0-pre.2-esme-e5635bf-macos-arm64.zip": {
-        "url": "https://github.com/tari-project/tari/releases/download/v6.3.0-pre.2/tari_suite-6.3.0-pre.2-esme-e5635bf-macos-arm64.zip",
-        "archive_sha256": "752315d7e493421ee945075fb3dc788730834becbc87a9282ba6072e84bcce42",
-        "checksum_source": "https://github.com/tari-project/tari/releases/download/v6.3.0-pre.2/tari_suite-6.3.0-pre.2-esme-e5635bf-macos-arm64.zip.sha256"
+    "tari_suite-6.3.0-esme-c0055e8-macos-arm64.zip": {
+        "url": "https://github.com/tari-project/tari/releases/download/v6.3.0/tari_suite-6.3.0-esme-c0055e8-macos-arm64.zip",
+        "archive_sha256": "e5d3c902c660062bd60b81567564768f543a9bef9fb50f47a02f248a857701eb",
+        "checksum_source": "https://github.com/tari-project/tari/releases/download/v6.3.0/tari_suite-6.3.0-esme-c0055e8-macos-arm64.zip.sha256"
     },
-    "tari_suite-6.3.0-pre.2-esme-e5635bf-macos-x86_64.zip": {
-        "url": "https://github.com/tari-project/tari/releases/download/v6.3.0-pre.2/tari_suite-6.3.0-pre.2-esme-e5635bf-macos-x86_64.zip",
-        "archive_sha256": "f7881b1ad577f6f5122b68c57a8379ba40de3f9c85ced8a100c6f1c9600b0aad",
-        "checksum_source": "https://github.com/tari-project/tari/releases/download/v6.3.0-pre.2/tari_suite-6.3.0-pre.2-esme-e5635bf-macos-x86_64.zip.sha256"
+    "tari_suite-6.3.0-esme-c0055e8-macos-x86_64.zip": {
+        "url": "https://github.com/tari-project/tari/releases/download/v6.3.0/tari_suite-6.3.0-esme-c0055e8-macos-x86_64.zip",
+        "archive_sha256": "2dd920dd8f2d49a0ba42b1316b4244db5f0d1fd42e9fdbf6c44012f038de2d3d",
+        "checksum_source": "https://github.com/tari-project/tari/releases/download/v6.3.0/tari_suite-6.3.0-esme-c0055e8-macos-x86_64.zip.sha256"
     },
-    "tari_suite-6.3.0-pre.2-esme-e5635bf-windows-x64.exe.zip": {
-        "url": "https://github.com/tari-project/tari/releases/download/v6.3.0-pre.2/tari_suite-6.3.0-pre.2-esme-e5635bf-windows-x64.exe.zip",
-        "archive_sha256": "ebbb9e4045c980c53bb1d0ca7ba1702f4150751e974e75b624dfeca62384c6e3",
-        "checksum_source": "https://github.com/tari-project/tari/releases/download/v6.3.0-pre.2/tari_suite-6.3.0-pre.2-esme-e5635bf-windows-x64.exe.zip.sha256"
+    "tari_suite-6.3.0-esme-c0055e8-windows-x64.exe.zip": {
+        "url": "https://github.com/tari-project/tari/releases/download/v6.3.0/tari_suite-6.3.0-esme-c0055e8-windows-x64.exe.zip",
+        "archive_sha256": "24e3a7281dcb6c38d1f07e1314c6d93a7f71e326877ddd872bdfb6c12a27591a",
+        "checksum_source": "https://github.com/tari-project/tari/releases/download/v6.3.0/tari_suite-6.3.0-esme-c0055e8-windows-x64.exe.zip.sha256"
     },
-    "tari_suite-6.3.0-pre.2-mainnet-e5635bf-linux-x86_64.zip": {
-        "url": "https://github.com/tari-project/tari/releases/download/v6.3.0-pre.2/tari_suite-6.3.0-pre.2-mainnet-e5635bf-linux-x86_64.zip",
-        "archive_sha256": "88b0308a224cf10608139175a03f91d64188cd87ec1ecb59b4662438b532c941",
-        "checksum_source": "https://github.com/tari-project/tari/releases/download/v6.3.0-pre.2/tari_suite-6.3.0-pre.2-mainnet-e5635bf-linux-x86_64.zip.sha256"
+    "tari_suite-6.3.0-mainnet-c0055e8-linux-x86_64.zip": {
+        "url": "https://github.com/tari-project/tari/releases/download/v6.3.0/tari_suite-6.3.0-mainnet-c0055e8-linux-x86_64.zip",
+        "archive_sha256": "ba34f23c07f50cdeb6db7ece7362fb2a8297f405e1d395c7125a4894bfd028ce",
+        "checksum_source": "https://github.com/tari-project/tari/releases/download/v6.3.0/tari_suite-6.3.0-mainnet-c0055e8-linux-x86_64.zip.sha256"
     },
-    "tari_suite-6.3.0-pre.2-mainnet-e5635bf-macos-arm64.zip": {
-        "url": "https://github.com/tari-project/tari/releases/download/v6.3.0-pre.2/tari_suite-6.3.0-pre.2-mainnet-e5635bf-macos-arm64.zip",
-        "archive_sha256": "3989304c8f4689d0df5bb1585162d1390f19bd4d53693ba2c64c4aba603c1c9e",
-        "checksum_source": "https://github.com/tari-project/tari/releases/download/v6.3.0-pre.2/tari_suite-6.3.0-pre.2-mainnet-e5635bf-macos-arm64.zip.sha256"
+    "tari_suite-6.3.0-mainnet-c0055e8-macos-arm64.zip": {
+        "url": "https://github.com/tari-project/tari/releases/download/v6.3.0/tari_suite-6.3.0-mainnet-c0055e8-macos-arm64.zip",
+        "archive_sha256": "8e9c771b083a959c1557180fe1fc70723d8a269ce147a881019ee191efbc287e",
+        "checksum_source": "https://github.com/tari-project/tari/releases/download/v6.3.0/tari_suite-6.3.0-mainnet-c0055e8-macos-arm64.zip.sha256"
     },
-    "tari_suite-6.3.0-pre.2-mainnet-e5635bf-macos-x86_64.zip": {
-        "url": "https://github.com/tari-project/tari/releases/download/v6.3.0-pre.2/tari_suite-6.3.0-pre.2-mainnet-e5635bf-macos-x86_64.zip",
-        "archive_sha256": "79cb6b6529e7c2ba9062d0f4c149b4f4f92194c514edc0fabc23c412289be325",
-        "checksum_source": "https://github.com/tari-project/tari/releases/download/v6.3.0-pre.2/tari_suite-6.3.0-pre.2-mainnet-e5635bf-macos-x86_64.zip.sha256"
+    "tari_suite-6.3.0-mainnet-c0055e8-macos-x86_64.zip": {
+        "url": "https://github.com/tari-project/tari/releases/download/v6.3.0/tari_suite-6.3.0-mainnet-c0055e8-macos-x86_64.zip",
+        "archive_sha256": "15452a9edaa6e44d92ce7800cca29b577532cba49b5d24f5a8bd63e8cf56f488",
+        "checksum_source": "https://github.com/tari-project/tari/releases/download/v6.3.0/tari_suite-6.3.0-mainnet-c0055e8-macos-x86_64.zip.sha256"
     },
-    "tari_suite-6.3.0-pre.2-mainnet-e5635bf-windows-x64.exe.zip": {
-        "url": "https://github.com/tari-project/tari/releases/download/v6.3.0-pre.2/tari_suite-6.3.0-pre.2-mainnet-e5635bf-windows-x64.exe.zip",
-        "archive_sha256": "b819d17aa7016263c3bf1a1b3e7eab3f3fee4badca33777c98b73cfae7eab056",
-        "checksum_source": "https://github.com/tari-project/tari/releases/download/v6.3.0-pre.2/tari_suite-6.3.0-pre.2-mainnet-e5635bf-windows-x64.exe.zip.sha256"
+    "tari_suite-6.3.0-mainnet-c0055e8-windows-x64.exe.zip": {
+        "url": "https://github.com/tari-project/tari/releases/download/v6.3.0/tari_suite-6.3.0-mainnet-c0055e8-windows-x64.exe.zip",
+        "archive_sha256": "074c11cd0f79a20a7ef8bcba4641e7f1198b93a8954df8d885498e565875b606",
+        "checksum_source": "https://github.com/tari-project/tari/releases/download/v6.3.0/tari_suite-6.3.0-mainnet-c0055e8-windows-x64.exe.zip.sha256"
     },
     "tor-expert-bundle-linux-x86_64-16.0.tar.gz": {
         "url": "https://archive.torproject.org/tor-package-archive/torbrowser/16.0/tor-expert-bundle-linux-x86_64-16.0.tar.gz",
@@ -105,79 +105,74 @@
         "checksum_source": "https://github.com/xmrig/xmrig/releases/download/v6.27.0/SHA256SUMS"
     },
     "_unavailable_network_artifacts": {
-        "release_api": "https://api.github.com/repos/tari-project/tari/releases/tags/v6.3.0-pre.2",
-        "checked_at": "2026-11-02",
+        "release_api": "https://api.github.com/repos/tari-project/tari/releases/tags/v6.3.0",
+        "checked_at": "2026-12-08",
         "published_suite_archives": [
-            "tari_suite-6.3.0-pre.2-esme-e5635bf-linux-arm64.zip",
-            "tari_suite-6.3.0-pre.2-esme-e5635bf-linux-riscv64.zip",
-            "tari_suite-6.3.0-pre.2-esme-e5635bf-linux-x86_64.zip",
-            "tari_suite-6.3.0-pre.2-esme-e5635bf-macos-arm64.zip",
-            "tari_suite-6.3.0-pre.2-esme-e5635bf-macos-x86_64.zip",
-            "tari_suite-6.3.0-pre.2-esme-e5635bf-windows-x64.exe.zip",
-            "tari_suite-6.3.0-pre.2-mainnet-e5635bf-linux-arm64.zip",
-            "tari_suite-6.3.0-pre.2-mainnet-e5635bf-linux-riscv64.zip",
-            "tari_suite-6.3.0-pre.2-mainnet-e5635bf-linux-x86_64.zip",
-            "tari_suite-6.3.0-pre.2-mainnet-e5635bf-macos-arm64.zip",
-            "tari_suite-6.3.0-pre.2-mainnet-e5635bf-macos-x86_64.zip",
-            "tari_suite-6.3.0-pre.2-mainnet-e5635bf-windows-x64.exe.zip"
+            "tari_suite-6.3.0-esme-c0055e8-linux-arm64.zip",
+            "tari_suite-6.3.0-esme-c0055e8-linux-riscv64.zip",
+            "tari_suite-6.3.0-esme-c0055e8-linux-x86_64.zip",
+            "tari_suite-6.3.0-esme-c0055e8-macos-arm64.zip",
+            "tari_suite-6.3.0-esme-c0055e8-macos-x86_64.zip",
+            "tari_suite-6.3.0-esme-c0055e8-windows-x64.exe.zip",
+            "tari_suite-6.3.0-mainnet-c0055e8-linux-arm64.zip",
+            "tari_suite-6.3.0-mainnet-c0055e8-linux-riscv64.zip",
+            "tari_suite-6.3.0-mainnet-c0055e8-linux-x86_64.zip",
+            "tari_suite-6.3.0-mainnet-c0055e8-macos-arm64.zip",
+            "tari_suite-6.3.0-mainnet-c0055e8-macos-x86_64.zip",
+            "tari_suite-6.3.0-mainnet-c0055e8-windows-x64.exe.zip"
         ],
         "absent_selected_archives": [
-            "tari_suite-6.3.0-pre.2-nextnet-e5635bf-linux-x86_64.zip",
-            "tari_suite-6.3.0-pre.2-nextnet-e5635bf-windows-x64.exe.zip",
-            "tari_suite-6.3.0-pre.2-nextnet-e5635bf-macos-x86_64.zip",
-            "tari_suite-6.3.0-pre.2-nextnet-e5635bf-macos-arm64.zip",
-            "tari_suite-6.3.0-pre.2-testnet-e5635bf-linux-x86_64.zip",
-            "tari_suite-6.3.0-pre.2-testnet-e5635bf-windows-x64.exe.zip",
-            "tari_suite-6.3.0-pre.2-testnet-e5635bf-macos-x86_64.zip",
-            "tari_suite-6.3.0-pre.2-testnet-e5635bf-macos-arm64.zip"
+            "tari_suite-6.3.0-nextnet-c0055e8-linux-x86_64.zip",
+            "tari_suite-6.3.0-nextnet-c0055e8-windows-x64.exe.zip",
+            "tari_suite-6.3.0-nextnet-c0055e8-macos-x86_64.zip",
+            "tari_suite-6.3.0-nextnet-c0055e8-macos-arm64.zip",
+            "tari_suite-6.3.0-testnet-c0055e8-linux-x86_64.zip",
+            "tari_suite-6.3.0-testnet-c0055e8-windows-x64.exe.zip",
+            "tari_suite-6.3.0-testnet-c0055e8-macos-x86_64.zip",
+            "tari_suite-6.3.0-testnet-c0055e8-macos-arm64.zip"
         ],
-        "mirror_base_url": "https://cdn-universe.tari.com/tari-project/tari/releases/download/v6.3.0-pre.2/",
+        "mirror_base_url": "https://cdn-universe.tari.com/tari-project/tari/releases/download/v6.3.0/",
         "mirror_checks": [
             {
-                "archive": "tari_suite-6.3.0-pre.2-nextnet-e5635bf-linux-x86_64.zip",
+                "archive": "tari_suite-6.3.0-nextnet-c0055e8-linux-x86_64.zip",
                 "archive_status": 404,
                 "checksum_status": 404
             },
             {
-                "archive": "tari_suite-6.3.0-pre.2-nextnet-e5635bf-windows-x64.exe.zip",
+                "archive": "tari_suite-6.3.0-nextnet-c0055e8-windows-x64.exe.zip",
                 "archive_status": 404,
                 "checksum_status": 404
             },
             {
-                "archive": "tari_suite-6.3.0-pre.2-nextnet-e5635bf-macos-x86_64.zip",
+                "archive": "tari_suite-6.3.0-nextnet-c0055e8-macos-x86_64.zip",
                 "archive_status": 404,
                 "checksum_status": 404
             },
             {
-                "archive": "tari_suite-6.3.0-pre.2-nextnet-e5635bf-macos-arm64.zip",
+                "archive": "tari_suite-6.3.0-nextnet-c0055e8-macos-arm64.zip",
                 "archive_status": 404,
                 "checksum_status": 404
             },
             {
-                "archive": "tari_suite-6.3.0-pre.2-testnet-e5635bf-linux-x86_64.zip",
+                "archive": "tari_suite-6.3.0-testnet-c0055e8-linux-x86_64.zip",
                 "archive_status": 404,
                 "checksum_status": 404
             },
             {
-                "archive": "tari_suite-6.3.0-pre.2-testnet-e5635bf-windows-x64.exe.zip",
+                "archive": "tari_suite-6.3.0-testnet-c0055e8-windows-x64.exe.zip",
                 "archive_status": 404,
                 "checksum_status": 404
             },
             {
-                "archive": "tari_suite-6.3.0-pre.2-testnet-e5635bf-macos-x86_64.zip",
+                "archive": "tari_suite-6.3.0-testnet-c0055e8-macos-x86_64.zip",
                 "archive_status": 404,
                 "checksum_status": 404
             },
             {
-                "archive": "tari_suite-6.3.0-pre.2-testnet-e5635bf-macos-arm64.zip",
+                "archive": "tari_suite-6.3.0-testnet-c0055e8-macos-arm64.zip",
                 "archive_status": 404,
                 "checksum_status": 404
             }
         ]
-    },
-    "bridge-v0.5.0.zip": {
-        "url": "https://github.com/tari-project/wxtm-bridge-frontend/releases/download/v0.5.0/bridge-v0.5.0.zip",
-        "archive_sha256": "bebced25a52963cd93c130eb0e426a908494d41d50d922d8a0d7c5f95b0883c3",
-        "checksum_source": "https://github.com/tari-project/wxtm-bridge-frontend/releases/download/v0.5.0/bridge-v0.5.0.zip.sha256"
     }
 }
