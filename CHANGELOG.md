@@ -1,8 +1,10 @@
 🚀 TARI UNIVERSE v1.6.24: Steady Currents
 
-_December 10, 2026_
+_December 9, 2026_
 
 🔄 Rolling out via auto-update
+
+> ⚠️ **HEADS UP: TARI to wTARI isn't switched on yet.** The bridge in this version knows how to wrap TARI to wTARI on Base, but that route is _not turned on yet_. Until it is, the bridge shows a yellow "coming soon" notice. We'll tell you here when it's live. XTM to wXTM works as normal.
 
 Hey Tari fam,
 
@@ -16,12 +18,14 @@ A month of fixes in this one. Bridge wraps finally update on their own, the L2 w
 - 💼 **Wallet scanning fixes** – The built-in wallet library got a big round of fixes to how it reads the chain. Reorgs and re-read blocks no longer double count, and if you restored a wallet that had burned XTM, those burns can't show up as balance anymore.
 - 📊 **The L2 transaction count moves again** – The Transactions tile on L2 Activity sat at "90K" from 90,000 all the way to 99,999, and a few of you thought it had frozen. It shows two decimals now, like 90.81K.
 - ⏰ **Scheduled mining switches modes properly** – If a scheduled window started while you were already mining, the UI showed the new mode but the miners kept the old settings. They restart with the new mode now (only when the mode actually changes).
+- 🛡️ **CPU mining starts after a miner update on Windows** – Windows Defender could quarantine a new miner while it was still downloading, so updating XMRig failed and CPU mining wouldn't start. Tari Universe now keeps Defender off each miner's folder while it downloads and installs, like it did before v1.6.21. That covers the extra files a miner ships with too, like XMRig's WinRing0 driver, which it needs for full RandomX speed.
+- 🌉 **Bridge tidy-up** – The "TARI to wTARI coming soon" notice is now a yellow warning you can't miss, and it comes back after the daily limit message instead of staying hidden. "Bridge TARI to wTARI" no longer wraps one word per line and gets cut off in your bridge history.
 - 🔒 **No more phantom PIN prompt** – Opening L2 while the wallet was still loading could ask you to create a PIN you already had, then fail with "A PIN is already set for this wallet". We now wait until we actually know.
 - 🌊 **Slow L2 sends stay put** – If an L2 send took longer than 30 seconds, we could free its coins while the network was still working on it. It now shows as pending and keeps them locked until it settles.
 - 📋 **Copy works in the Flatpak on Wayland** – In the Linux Flatpak under Wayland, every copy button silently did nothing, the seed words screen included. That's fixed, without widening the Flatpak's permissions. Heads up: if you copied your seed words there and later pasted nothing, back them up again.
 - 🤖 **MCP port feedback** – If the MCP port is already taken, the settings panel now tells you and lets you pick another one, instead of quietly failing.
 - 🎨 **Settings tidy-up** – The airdrop invite code box is gone, the Airdrop tab hides when you're logged out, and lolMiner shows up as lolMiner in the app versions list.
-- 🔧 **Under the hood** – Updated XMRig to v6.27.0 (about 8% faster RandomX on an Apple M4 in XMRig's own testing) and the Layer 2 libraries to tari-ootle v0.57.0. The L2 availability check on mainnet now also runs in the app's backend, not just the UI. Cleared a few dependency advisories (DOMPurify, cross-spawn, ws, i18next).
+- 🔧 **Under the hood** – Updated the Tari base node and wallet to v6.3.0, the bridge to v0.6.2, XMRig to v6.27.0 (about 8% faster RandomX on an Apple M4 in XMRig's own testing) and the Layer 2 libraries to tari-ootle v0.57.0. The L2 availability check on mainnet now also runs in the app's backend, not just the UI. Cleared a few dependency advisories (DOMPurify, cross-spawn, ws, i18next).
 
 Thanks for the bug reports, keep them coming. 💜🐢
 
