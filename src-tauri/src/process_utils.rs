@@ -212,39 +212,7 @@ const WRAPPER_SHUTDOWN_WAIT_SECS: u64 = 15;
 pub async fn graceful_kill(child: &mut tokio::process::Child) -> Result<(), std::io::Error> {
     if let Some(pid) = child.id() {
         #[cfg(unix)]
-        {
-            use nix::sys::signal::{Signal, kill};
-            use nix::unistd::Pid;
-
-            let _ = kill(Pid::from_raw(pid.cast_signed()), Signal::SIGTERM);
-
-            let deadline =
-                std::time::Instant::now() + Duration::from_secs(WRAPPER_SHUTDOWN_WAIT_SECS);
-            while std::time::Instant::now() < deadline {
-                if let Ok(Some(_)) = child.try_wait() {
-                    return Ok(());
-                }
-                tokio::time::sleep(Duration::from_millis(200)).await;
-            }
-
-            // The wrapper is stuck: kill its children's process groups ourselves before
-            // they get reparented and become untraceable. A group whose id equals the
-            // child's pid can only be the one that child created, never the app's own.
-            let mut sys = System::new();
-            sys.refresh_processes(ProcessesToUpdate::All);
-            for (child_pid, _) in sys
-                .processes()
-                .iter()
-                .filter(|(_, p)| p.parent() == Some(sysinfo::Pid::from_u32(pid)))
-            {
-                let _ = kill(
-                    Pid::from_raw(-(child_pid.as_u32().cast_signed())),
-                    Signal::SIGKILL,
-                );
-            }
-
-            child.kill().await?;
-        }
+        terminate_wrapper(child, pid, Duration::from_secs(WRAPPER_SHUTDOWN_WAIT_SECS)).await?;
 
         #[cfg(windows)]
         {
@@ -290,22 +258,59 @@ pub async fn graceful_kill(child: &mut tokio::process::Child) -> Result<(), std:
     Ok(())
 }
 
+/// SIGTERMs the process-wrapper and waits up to `wait` for it to exit before
+/// force-killing it and its children's process groups.
+#[cfg(unix)]
+async fn terminate_wrapper(
+    child: &mut tokio::process::Child,
+    pid: u32,
+    wait: Duration,
+) -> Result<(), std::io::Error> {
+    use nix::sys::signal::{Signal, kill};
+    use nix::unistd::Pid;
+
+    let _ = kill(Pid::from_raw(pid.cast_signed()), Signal::SIGTERM);
+
+    let deadline = std::time::Instant::now() + wait;
+    while std::time::Instant::now() < deadline {
+        if let Ok(Some(_)) = child.try_wait() {
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+
+    // The wrapper is stuck: kill its children's process groups ourselves before
+    // they get reparented and become untraceable. A group whose id equals the
+    // child's pid can only be the one that child created, never the app's own.
+    let mut sys = System::new();
+    sys.refresh_processes(ProcessesToUpdate::All);
+    for (child_pid, _) in sys
+        .processes()
+        .iter()
+        .filter(|(_, p)| p.parent() == Some(sysinfo::Pid::from_u32(pid)))
+    {
+        let _ = kill(
+            Pid::from_raw(-(child_pid.as_u32().cast_signed())),
+            Signal::SIGKILL,
+        );
+    }
+
+    child.kill().await?;
+    Ok(())
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use nix::sys::signal::kill;
+    use nix::sys::signal::{Signal, kill};
     use nix::unistd::Pid;
+    use std::os::unix::process::ExitStatusExt;
     use tokio::io::AsyncBufReadExt;
 
-    #[tokio::test]
-    async fn graceful_kill_reaps_child_group_of_wrapper_that_ignores_sigterm() {
-        // Stands in for a wedged process-wrapper: ignores SIGTERM and runs its
-        // child in its own process group (`set -m`), like the real wrapper does.
+    /// Spawns `sh -c script` and returns it with the first line it prints.
+    async fn spawn_fake_wrapper(script: &str) -> (tokio::process::Child, String) {
         let mut wrapper = tokio::process::Command::new("sh")
-            .args([
-                "-c",
-                "set -m; trap '' TERM; sleep 1000 & echo $!; while :; do sleep 1; done",
-            ])
+            .args(["-c", script])
             .stdout(std::process::Stdio::piped())
             .spawn()
             .expect("spawn wrapper");
@@ -313,24 +318,65 @@ mod tests {
         tokio::io::BufReader::new(wrapper.stdout.take().expect("stdout"))
             .read_line(&mut line)
             .await
-            .expect("read child pid");
-        let child_pid = Pid::from_raw(line.trim().parse().expect("child pid"));
+            .expect("read wrapper output");
+        (wrapper, line)
+    }
 
+    #[tokio::test]
+    async fn graceful_kill_returns_once_wrapper_exits_on_its_own() {
+        let (mut wrapper, _) = spawn_fake_wrapper(
+            "trap 'sleep 0.5; exit 0' TERM; echo ready; while :; do sleep 0.1; done",
+        )
+        .await;
+
+        let started = std::time::Instant::now();
         graceful_kill(&mut wrapper).await.expect("graceful_kill");
+
+        assert!(started.elapsed() < Duration::from_secs(5));
+        let status = wrapper.try_wait().expect("try_wait").expect("exited");
+        assert_eq!(status.signal(), None, "wrapper was killed: {status:?}");
+        assert_eq!(status.code(), Some(0));
+    }
+
+    #[tokio::test]
+    async fn terminate_wrapper_kills_child_group_of_wrapper_that_ignores_sigterm() {
+        // A wedged process-wrapper: ignores SIGTERM and runs its child in its own
+        // process group. perl's setpgrp is used because sh job control (`set -m`)
+        // is off without a tty in dash, and macOS has no setsid binary.
+        let (mut wrapper, line) = spawn_fake_wrapper(
+            "trap '' TERM; perl -e 'setpgrp; exec qw(sleep 1000)' & echo $!; while :; do sleep 1; done",
+        )
+        .await;
+        let child_pid: i32 = line.trim().parse().expect("child pid");
+        let child_group = Pid::from_raw(-child_pid);
+        let mut has_own_group = false;
+        for _ in 0..20 {
+            if kill(child_group, None).is_ok() {
+                has_own_group = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(has_own_group, "test setup: child is not in its own group");
+
+        let wrapper_pid = wrapper.id().expect("wrapper pid");
+        terminate_wrapper(&mut wrapper, wrapper_pid, Duration::from_secs(1))
+            .await
+            .expect("terminate_wrapper");
 
         assert!(wrapper.try_wait().expect("try_wait").is_some());
         // The orphaned child is reaped by init/launchd asynchronously.
         let mut child_gone = false;
         for _ in 0..20 {
-            if kill(child_pid, None).is_err() {
+            if kill(Pid::from_raw(child_pid), None).is_err() {
                 child_gone = true;
                 break;
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
         if !child_gone {
-            let _ = kill(child_pid, nix::sys::signal::Signal::SIGKILL);
+            let _ = kill(child_group, Signal::SIGKILL);
         }
-        assert!(child_gone, "wrapper's child survived graceful_kill");
+        assert!(child_gone, "wrapper's child survived terminate_wrapper");
     }
 }
