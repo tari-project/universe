@@ -33,6 +33,10 @@ use crate::utils::platform_utils::{CurrentOperatingSystem, PlatformUtils};
 pub struct WindowsDefenderExclusions {}
 
 fn build_add_exclusion_command(path: &Path) -> Result<(String, String), Error> {
+    build_exclusion_command("Add-MpPreference", path)
+}
+
+fn build_exclusion_command(cmdlet: &str, path: &Path) -> Result<(String, String), Error> {
     let path_str = path
         .to_str()
         .ok_or_else(|| anyhow!("Failed to convert path to string: {:?}", path))?;
@@ -45,7 +49,7 @@ fn build_add_exclusion_command(path: &Path) -> Result<(String, String), Error> {
     let escaped = path_str.replace('\'', "''");
     Ok((
         path_str.to_string(),
-        format!("Add-MpPreference -ExclusionPath '{escaped}'"),
+        format!("{cmdlet} -ExclusionPath '{escaped}'"),
     ))
 }
 
@@ -133,11 +137,64 @@ impl WindowsDefenderExclusions {
 
         Self::add_binary_to_exclusions(binary_path)
     }
+
+    /// Excludes a folder Universe owns and fills only from checksum-verified archives (a private staging folder or
+    /// a binary version folder). The folder does not need to exist yet.
+    pub fn add_directory_exclusion(directory: &Path) -> Result<(), Error> {
+        if !Self::is_windows_defender_available() {
+            info!(target: LOG_TARGET_APP_LOGIC, "Windows Defender is not available or disabled");
+            return Ok(());
+        }
+        Self::add_binary_to_exclusions(&directory.to_path_buf())
+    }
+
+    fn remove_exclusion(path: &Path) -> Result<(), Error> {
+        let (path_str, ps_command) = build_exclusion_command("Remove-MpPreference", path)?;
+        let output = Command::new("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-Command", &ps_command])
+            .creation_flags(PROCESS_CREATION_NO_WINDOW)
+            .output()
+            .map_err(|e| anyhow!("Failed to execute PowerShell command: {e}"))?;
+        if !output.status.success() {
+            return Err(anyhow!(
+                "Failed to remove Windows Defender exclusion {path_str}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            ));
+        }
+        info!(target: LOG_TARGET_APP_LOGIC, "Removed Windows Defender exclusion: {path_str}");
+        Ok(())
+    }
+}
+
+/// A Defender folder exclusion that is removed again when dropped, so a staging folder's exclusion never outlives
+/// the download that created it.
+pub struct TemporaryExclusion(Option<PathBuf>);
+
+impl TemporaryExclusion {
+    pub fn add(directory: &Path) -> Self {
+        match WindowsDefenderExclusions::add_directory_exclusion(directory) {
+            Ok(()) => Self(Some(directory.to_path_buf())),
+            Err(error) => {
+                warn!(target: LOG_TARGET_APP_LOGIC, "Failed to exclude {} from Defender: {error}", directory.display());
+                Self(None)
+            }
+        }
+    }
+}
+
+impl Drop for TemporaryExclusion {
+    fn drop(&mut self) {
+        if let Some(path) = self.0.take()
+            && let Err(error) = WindowsDefenderExclusions::remove_exclusion(&path)
+        {
+            warn!(target: LOG_TARGET_APP_LOGIC, "{error}");
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{WindowsDefenderExclusions, build_add_exclusion_command};
+    use super::{WindowsDefenderExclusions, build_add_exclusion_command, build_exclusion_command};
     use std::path::Path;
 
     #[test]
@@ -166,6 +223,16 @@ mod tests {
         assert_eq!(
             cmd,
             "Add-MpPreference -ExclusionPath 'C:\\temp\\pwn''; Start-Process calc.exe; #'"
+        );
+    }
+
+    #[test]
+    fn remove_command_escapes_the_same_way() {
+        let path = Path::new(r"C:\Users\O'Connor\binaries\xmrig\universe-1-2-3");
+        let (_, cmd) = build_exclusion_command("Remove-MpPreference", path).expect("valid path");
+        assert_eq!(
+            cmd,
+            r"Remove-MpPreference -ExclusionPath 'C:\Users\O''Connor\binaries\xmrig\universe-1-2-3'"
         );
     }
 
