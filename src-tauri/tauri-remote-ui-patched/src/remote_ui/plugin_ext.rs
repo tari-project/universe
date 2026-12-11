@@ -48,8 +48,10 @@ impl RemoteUi {
             .app
             .get_webview_window("main")
             .ok_or(Error::AssetNotFound("WebviewWindow Not Found".to_owned()))?;
-        let req_unique_id = format!("remote-ui::result::{}", &ws_payload.id);
-        self.app
+        let req_unique_id = format!("remote-ui::result::{}", ws_payload.id);
+        let js = build_invoke_rpc_js(&ws_payload, &req_unique_id)?;
+        let listener_id = self
+            .app
             .app_handle()
             .once_any(&req_unique_id, move |handler| {
                 // Spawn a new task to send the message asynchronously
@@ -68,37 +70,10 @@ impl RemoteUi {
                     }
                 });
             });
-        let js = format!(
-            r#"
-            window.__TAURI_INTERNALS__.invoke("{}",{},{})
-                .then((res) => {{
-                        window.__TAURI_INTERNALS__.invoke("plugin:event|emit",{{
-                        event:"{}",
-                        payload:{{
-                            status: "success",
-                            payload:res
-                        }}
-                    }})
-                }})
-                .catch((err) => {{
-                    window.__TAURI_INTERNALS__.invoke("plugin:event|emit",{{
-                        event:"{}",
-                        payload:{{
-                            status: "error",
-                            payload:err
-                        }}
-                    }})
-                }});
-            "#,
-            ws_payload.cmd,
-            // Serializing a serde_json::Value cannot realistically fail
-            // (keys are always strings); fall back to null defensively.
-            serde_json::to_string(&ws_payload.args).unwrap_or_else(|_| "null".to_string()),
-            serde_json::to_string(&ws_payload.option).unwrap_or_else(|_| "null".to_string()),
-            &req_unique_id,
-            &req_unique_id
-        );
-        window.eval(js)?;
+        if let Err(eval_err) = window.eval(js) {
+            self.app.unlisten(listener_id);
+            return Err(eval_err);
+        }
         Ok(())
     }
 
@@ -162,3 +137,61 @@ async fn send_to_all(connections: crate::WsConnections, json: String) {
 }
 
 const SEND_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
+fn build_invoke_rpc_js(
+    ws_payload: &WsPayload,
+    req_unique_id: &str,
+) -> Result<String, serde_json::Error> {
+    let cmd_json = serde_json::to_string(&ws_payload.cmd)?;
+    let args_json = serde_json::to_string(&ws_payload.args)?;
+    let opt_json = serde_json::to_string(&ws_payload.option)?;
+    let event_json = serde_json::to_string(req_unique_id)?;
+    Ok(format!(
+        r#"
+            window.__TAURI_INTERNALS__.invoke({cmd_json},{args_json},{opt_json})
+                .then((res) => {{
+                        window.__TAURI_INTERNALS__.invoke("plugin:event|emit",{{
+                        event:{event_json},
+                        payload:{{
+                            status: "success",
+                            payload:res
+                        }}
+                    }})
+                }})
+                .catch((err) => {{
+                    window.__TAURI_INTERNALS__.invoke("plugin:event|emit",{{
+                        event:{event_json},
+                        payload:{{
+                            status: "error",
+                            payload:err
+                        }}
+                    }})
+                }});
+            "#
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn build_invoke_rpc_js_escapes_command_string_quotes_and_newlines() {
+        let payload = WsPayload {
+            id: 7,
+            cmd: "ping\"); window.__INJECTED__ = true; //\n".to_string(),
+            args: None,
+            option: None,
+        };
+        let js =
+            build_invoke_rpc_js(&payload, "remote-ui::result::7").expect("serialize invoke script");
+        assert!(
+            !js.contains("invoke(\"ping\"); window.__INJECTED__ = true;"),
+            "command name must be JSON-escaped inside generated JS: {js}"
+        );
+        assert!(
+            js.contains(r#""ping\"); window.__INJECTED__ = true; //\n""#),
+            "expected JSON string literal for command: {js}"
+        );
+    }
+}

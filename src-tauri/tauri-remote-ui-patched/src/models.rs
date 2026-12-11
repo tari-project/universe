@@ -112,8 +112,8 @@ impl RemoteUiConfig {
 
     /// Inject standardized HTML, CSS, and JavaScript to allow customization of the UI blocking message during a remote session
     /// Pass %URL% where URL will be updated and %URL_INFO% for info path
-    pub fn set_custom_blocking_ui(mut self, bundle_path: Option<String>) -> RemoteUiConfig {
-        self.bundle_path = bundle_path;
+    pub fn set_custom_blocking_ui(mut self, custom_blocking_ui: Option<String>) -> RemoteUiConfig {
+        self.custom_blocking_ui = custom_blocking_ui;
         self
     }
 
@@ -172,5 +172,22 @@ impl From<&str> for RpcResponseStatus {
             "error" => RpcResponseStatus::Error,
             _ => RpcResponseStatus::Invalid,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn set_custom_blocking_ui_sets_blocking_html_without_clobbering_bundle_path() {
+        let cfg = RemoteUiConfig::default()
+            .set_bundle_path(Some("/opt/app/dist".to_string()))
+            .set_custom_blocking_ui(Some("<div>Blocked</div>".to_string()));
+        assert_eq!(cfg.get_bundle_path().as_deref(), Some("/opt/app/dist"));
+        assert_eq!(
+            cfg.custom_blocking_ui.as_deref(),
+            Some("<div>Blocked</div>")
+        );
     }
 }
