@@ -183,3 +183,11 @@ fn scrubs_windows_file_urls() {
         r"file://C:\\Users\\<user>\\AppData"
     );
 }
+
+#[test]
+fn scrubs_quadruple_escaped_windows_paths_in_nested_json_logs() {
+    let input = r#"payload="{\"config_dir\":\"C:\\\\Users\\\\alice\\\\AppData\\\\Local\\\\com.tari.universe\"}""#;
+    let expected = r#"payload="{\"config_dir\":\"C:\\\\Users\\\\<user>\\\\AppData\\\\Local\\\\com.tari.universe\"}""#;
+
+    assert_eq!(scrub_user_paths(input), expected);
+}
