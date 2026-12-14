@@ -21,7 +21,7 @@
 // USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU16, Ordering};
 use std::time::Duration;
 
@@ -233,13 +233,7 @@ impl ProcessAdapter for TorAdapter {
         let working_dir_string = convert_to_string(working_dir)?;
         let log_dir_string = convert_to_string(log_dir.join("tor.log"))?;
         let torrc_string = convert_to_string(data_dir.join("torrc"))?;
-        let mut lyrebird_path = binary_version_path.clone();
-        lyrebird_path.pop();
-        lyrebird_path.push("pluggable_transports");
-        lyrebird_path.push("lyrebird");
-        if cfg!(target_os = "windows") {
-            lyrebird_path.set_extension("exe");
-        }
+        let lyrebird_path = lyrebird_exec_path(&binary_version_path, &data_dir);
         let mut control_port = self.config.control_port;
         if control_port == 0 {
             control_port = PortAllocator::new().assign_port_with_fallback();
@@ -274,8 +268,6 @@ impl ProcessAdapter for TorAdapter {
 
         if self.config.use_bridges {
             // Used by tor bridges
-            // TODO: This does not work when path has space on windows.
-            // Consider running lyrebird binary manually
             args.push("--ClientTransportPlugin".to_string());
             args.push(format!(
                 "obfs4 exec {} managed",
@@ -390,6 +382,43 @@ impl Default for TorConfig {
     }
 }
 
+/// Path to lyrebird, as given to Tor's `ClientTransportPlugin` option.
+///
+/// Tor splits that option on whitespace and has no quoting for it. On Windows the path is therefore
+/// made relative to Tor's working directory, which leaves out the user name. A relative path
+/// starts with `.` or `..`, so that Windows looks for it in that one place and not in other folders.
+/// The absolute path is kept when no such path without whitespace exists.
+fn lyrebird_exec_path(tor_path: &Path, working_dir: &Path) -> PathBuf {
+    let pt_dir = tor_path.with_file_name("pluggable_transports");
+    if cfg!(target_os = "windows") {
+        let path = pt_dir.join("lyrebird.exe");
+        dotted_relative_path(&path, working_dir).unwrap_or(path)
+    } else {
+        pt_dir.join("lyrebird")
+    }
+}
+
+/// `path` relative to `base`, starting with `.` or `..`. `None` if they have nothing in common or
+/// if whitespace would remain.
+fn dotted_relative_path(path: &Path, base: &Path) -> Option<PathBuf> {
+    let common = path
+        .components()
+        .zip(base.components())
+        .take_while(|(a, b)| a == b)
+        .count();
+    if common == 0 {
+        return None;
+    }
+    let up = base.components().count() - common;
+    let relative: PathBuf = std::iter::once(Component::CurDir)
+        .filter(|_| up == 0)
+        .chain(std::iter::repeat_n(Component::ParentDir, up))
+        .chain(path.components().skip(common))
+        .collect();
+    let has_whitespace = relative.to_str()?.contains(char::is_whitespace);
+    (!has_whitespace).then_some(relative)
+}
+
 #[cfg(target_os = "linux")]
 fn get_libevent_envs(_binary_version_path: &std::path::Path) -> Option<HashMap<String, String>> {
     use crate::LOG_TARGET_APP_LOGIC;
@@ -415,6 +444,52 @@ fn get_libevent_envs(_binary_version_path: &std::path::Path) -> Option<HashMap<S
 mod tests {
     use super::*;
     use tokio::net::TcpListener;
+
+    #[test]
+    #[cfg(target_os = "windows")]
+    fn client_transport_plugin_path_is_relative_on_windows() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        // Same layout as the app: the binaries are inside the data directory.
+        let data_dir = temp.path().join("John  Smith").join("app");
+        let tor_dir = data_dir.join("binaries").join("tor");
+        let (tx, _rx) = watch::channel(TorStatus::default());
+        let mut adapter = TorAdapter::new(tx);
+        adapter.config.use_bridges = true;
+        let (process, _) = adapter
+            .spawn_inner(
+                data_dir.clone(),
+                data_dir.clone(),
+                data_dir,
+                tor_dir.join("tor.exe"),
+                false,
+            )
+            .expect("spawn_inner");
+        assert!(process.startup_spec.args.windows(2).any(|pair| {
+            pair[0] == "--ClientTransportPlugin"
+                && pair[1] == r"obfs4 exec .\binaries\tor\pluggable_transports\lyrebird.exe managed"
+        }));
+    }
+
+    #[test]
+    fn dotted_relative_path_only_returns_safe_paths() {
+        let root = Path::new("/John  Smith");
+        let relative = |path: &str, base: &str| {
+            dotted_relative_path(&root.join(path), &root.join(base))
+                .map(|p| p.to_str().expect("utf-8").replace('\\', "/"))
+        };
+        assert_eq!(relative("app/bin/tor", "app").as_deref(), Some("./bin/tor"));
+        assert_eq!(
+            relative("bin/tor", "app/data").as_deref(),
+            Some("../../bin/tor")
+        );
+        // Whitespace left in the relative part.
+        assert_eq!(relative("app/my bin/tor", "app"), None);
+        // Nothing in common.
+        assert_eq!(
+            dotted_relative_path(Path::new("a/tor"), Path::new("b/data")),
+            None
+        );
+    }
 
     #[test]
     fn test_spawn_args_require_cookie_authentication_under_tor_data() {
