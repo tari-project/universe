@@ -115,6 +115,10 @@ export const LanguageList: Record<Language, string> = {
     [Language.PT_BR]: 'Português (Brasil)',
 };
 
+// React escapes rendered text itself. Escaping interpolated values here as well would show
+// backend errors such as `https://host/` as `https:&#x2F;&#x2F;host&#x2F;`.
+export const i18nInterpolation = { escapeValue: false } as const;
+
 // Initialize i18n with new supported languages
 i18n.use(HttpBackend)
     .use(LanguageDetector)
@@ -122,6 +126,7 @@ i18n.use(HttpBackend)
     .init({
         // debug: process.env.NODE_ENV === 'development',
         lng: Language.EN,
+        interpolation: i18nInterpolation,
         compatibilityJSON: 'v4',
         fallbackLng: Language.EN,
         fallbackNS: 'common',
