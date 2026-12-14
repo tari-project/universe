@@ -1,4 +1,4 @@
-import { ChangeEvent, useEffect, useState } from 'react';
+import { ChangeEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { invoke } from '@tauri-apps/api/core';
 
@@ -28,6 +28,11 @@ export function SendForm({ isBack, hasReviewStep = true }: Props) {
     const debouncedAddress = useDebouncedValue(address, 350);
     const [isAddressEmpty, setIsAddressEmpty] = useState(true);
     const [isAddressValid, setIsAddressValid] = useState(false);
+    // The amount typed since the last validation, until that validation settles. The CTA stays
+    // disabled meanwhile, so an over-balance amount can't look sendable while the field has focus.
+    const [pendingAmount, setPendingAmount] = useState<string | null>(null);
+    const debouncedPendingAmount = useDebouncedValue(pendingAmount, 350);
+    const amountValidationRef = useRef(0);
     const accountBalance = useWalletStore((s) => s.account_balance);
     const availableBalance = accountBalance?.available;
     const numericAvailableBalance = Number(Math.floor((availableBalance || 0) / 1_000_000).toFixed(2));
@@ -37,7 +42,7 @@ export function SendForm({ isBack, hasReviewStep = true }: Props) {
     const { isSubmitting, errors } = formState;
     const isAmountValid = !errors.amount;
 
-    const isValid = isAddressValid && isAmountValid;
+    const isValid = isAddressValid && isAmountValid && pendingAmount === null;
 
     useEffect(() => {
         if (debouncedAddress?.length === 0) {
@@ -84,7 +89,9 @@ export function SendForm({ isBack, hasReviewStep = true }: Props) {
         await validateAddress(address);
     };
 
-    const handleAmountBlur = async () => {
+    const validateAmountField = useCallback(async () => {
+        const validation = ++amountValidationRef.current;
+        const isCurrent = () => validation === amountValidationRef.current;
         const amount = getValues().amount;
         if (amount) {
             const amountTrimmed = amount.toString().trim();
@@ -103,6 +110,7 @@ export function SendForm({ isBack, hasReviewStep = true }: Props) {
             }
 
             const isValid = await validateAmount(amountTrimmed);
+            if (!isCurrent()) return;
             if (isValid) {
                 clearErrors('amount');
             } else {
@@ -110,7 +118,26 @@ export function SendForm({ isBack, hasReviewStep = true }: Props) {
                 setError('amount', { message: t('send.error-invalid-amount') });
             }
         }
+    }, [availableBalance, clearErrors, getValues, setError, t, validateAmount, validationErrorMessage]);
+
+    const handleAmountBlur = async () => {
+        const amount = getValues().amount;
+        await validateAmountField();
+        setPendingAmount((pending) => (pending === String(amount ?? '') ? null : pending));
     };
+
+    function handleAmountChange(e: ChangeEvent<HTMLInputElement>, name: InputName) {
+        const value = e.target.value;
+        setValue(name, value, { shouldValidate: true });
+        setPendingAmount(value.trim().length > 0 ? value : null);
+    }
+
+    useEffect(() => {
+        if (debouncedPendingAmount === null) return;
+        void validateAmountField().then(() => {
+            setPendingAmount((pending) => (pending === debouncedPendingAmount ? null : pending));
+        });
+    }, [debouncedPendingAmount, validateAmountField]);
 
     return (
         <>
@@ -130,6 +157,7 @@ export function SendForm({ isBack, hasReviewStep = true }: Props) {
                 <FormField
                     control={control}
                     name="amount"
+                    handleChange={handleAmountChange}
                     onBlur={handleAmountBlur}
                     required
                     icon={<TariOutlineSVG />}
