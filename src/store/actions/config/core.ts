@@ -72,18 +72,19 @@ export const setAutoUpdate = async (autoUpdate: boolean) => {
     });
 };
 export const setMonerodConfig = async (useMoneroFail: boolean, moneroNodes: string[]) => {
+    const prevUseMoneroFail = store.getState().mmproxy_use_monero_failover;
     const prevMoneroNodes = store.getState().mmproxy_monero_nodes;
     store.setState((c) => ({
         ...c,
         mmproxy_use_monero_failover: useMoneroFail,
         mmproxy_monero_nodes: moneroNodes,
     }));
-    invoke('set_monerod_config', { useMoneroFail, moneroNodes }).catch((e) => {
+    await invoke('set_monerod_config', { useMoneroFail, moneroNodes }).catch((e) => {
         console.error('Could not set monerod config', e);
         setError('Could not change monerod config');
         store.setState((c) => ({
             ...c,
-            mmproxy_use_monero_failover: !useMoneroFail,
+            mmproxy_use_monero_failover: prevUseMoneroFail,
             mmproxy_monero_nodes: prevMoneroNodes,
         }));
     });
@@ -123,7 +124,7 @@ export const setNodeType = async (nodeType: NodeType) => {
         console.error('Could not set node type', e);
         setError('Could not change node type');
         store.setState((c) => ({ ...c, node_type: previousNodeType }));
-        updateNodeTypeForNodeStore(nodeType);
+        updateNodeTypeForNodeStore(previousNodeType);
     });
 };
 export const setPreRelease = async (preRelease: boolean) => {

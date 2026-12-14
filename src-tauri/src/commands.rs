@@ -1291,16 +1291,79 @@ pub async fn set_monero_address(
     Ok(())
 }
 
+fn canonicalise_monerod_node_url(input: &str) -> Result<String, anyhow::Error> {
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        anyhow::bail!("monerod URL cannot be empty");
+    }
+    if trimmed.starts_with('-')
+        || trimmed
+            .chars()
+            .any(|c| c == ',' || c.is_control() || c.is_whitespace())
+    {
+        anyhow::bail!("invalid characters in monerod URL");
+    }
+    let parsed = url::Url::parse(trimmed).map_err(|_| anyhow::anyhow!("invalid monerod URL"))?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        anyhow::bail!(
+            "scheme {:?} is not supported; use http or https",
+            parsed.scheme()
+        );
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        anyhow::bail!("userinfo (user:pass@) is not permitted");
+    }
+    if parsed.host_str().is_none_or(str::is_empty) {
+        anyhow::bail!("missing host");
+    }
+    if parsed.query().is_some() {
+        anyhow::bail!("query strings are not permitted");
+    }
+    if parsed.fragment().is_some() {
+        anyhow::bail!("fragments are not permitted");
+    }
+    let mut normalised = parsed.to_string();
+    if parsed.path() == "/" && normalised.ends_with('/') {
+        normalised.pop();
+    }
+    Ok(normalised)
+}
+
 #[tauri::command]
 pub async fn set_monerod_config(
+    app_handle: tauri::AppHandle,
     use_monero_fail: bool,
     monero_nodes: Vec<String>,
 ) -> Result<(), InvokeError> {
     let timer = Instant::now();
-    info!(target: LOG_TARGET_APP_LOGIC, "[set_monerod_config] called with use_monero_fail: {use_monero_fail:?}, monero_nodes: {monero_nodes:?}");
+
+    // Validate PIN if pin locked, before any side effect
+    let _unused = PinManager::get_validated_pin_if_defined(&app_handle, None)
+        .await
+        .map_err(InvokeError::from_anyhow)?;
+
+    let mut validated_nodes = Vec::new();
+    for raw in monero_nodes
+        .iter()
+        .map(|node| node.trim())
+        .filter(|node| !node.is_empty())
+    {
+        let canonical = canonicalise_monerod_node_url(raw).map_err(InvokeError::from_anyhow)?;
+        if !validated_nodes.contains(&canonical) {
+            validated_nodes.push(canonical);
+        }
+    }
+    if validated_nodes.is_empty() {
+        validated_nodes = ConfigCoreContent::default().mmproxy_monero_nodes().clone();
+    }
+
+    info!(
+        target: LOG_TARGET_APP_LOGIC,
+        "[set_monerod_config] called with use_monero_fail: {use_monero_fail:?}, monero_nodes: {validated_nodes:?}"
+    );
     ConfigCore::update_field_requires_restart(
         ConfigCoreContent::set_mmproxy_monero_nodes,
-        monero_nodes.clone(),
+        validated_nodes,
         vec![SetupPhase::CpuMining],
     )
     .await
@@ -2291,17 +2354,86 @@ pub async fn set_remote_base_node_address(address: String) -> Result<String, Inv
     Ok(resolved)
 }
 
+fn canonicalise_stratum_pool_url(input: &str) -> Result<String, anyhow::Error> {
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        anyhow::bail!("pool address cannot be empty");
+    }
+    if trimmed.starts_with('-')
+        || trimmed
+            .chars()
+            .any(|c| c.is_control() || c.is_whitespace())
+    {
+        anyhow::bail!("invalid characters in pool address");
+    }
+    let bare = if trimmed.len() >= "stratum+tcp://".len()
+        && trimmed[.."stratum+tcp://".len()].eq_ignore_ascii_case("stratum+tcp://")
+    {
+        &trimmed["stratum+tcp://".len()..]
+    } else if trimmed.contains("://") {
+        anyhow::bail!("unsupported pool URL scheme; expected host:port");
+    } else {
+        trimmed
+    };
+    if bare.starts_with('-') || bare.is_empty() {
+        anyhow::bail!("invalid pool address; expected host:port");
+    }
+    let parsed = url::Url::parse(&format!("http://{bare}"))
+        .map_err(|_| anyhow::anyhow!("invalid pool address; expected host:port"))?;
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        anyhow::bail!("userinfo (user:pass@) is not permitted");
+    }
+    let host = parsed
+        .host_str()
+        .filter(|h| !h.is_empty())
+        .ok_or_else(|| anyhow::anyhow!("missing pool host"))?;
+    let port = parsed
+        .port()
+        .ok_or_else(|| anyhow::anyhow!("an explicit port is required (e.g. :3333)"))?;
+    if !matches!(parsed.path(), "" | "/") {
+        anyhow::bail!("path segments are not permitted in pool address");
+    }
+    if parsed.query().is_some() {
+        anyhow::bail!("query strings are not permitted in pool address");
+    }
+    if parsed.fragment().is_some() {
+        anyhow::bail!("fragments are not permitted in pool address");
+    }
+    Ok(format!("{host}:{port}"))
+}
+
+fn sanitise_pool_config<T: Clone>(
+    updated_config: BasePoolData<T>,
+    defaults: BasePoolData<T>,
+) -> Result<BasePoolData<T>, anyhow::Error> {
+    let pool_url = canonicalise_stratum_pool_url(&updated_config.pool_url)?;
+    Ok(BasePoolData {
+        pool_name: defaults.pool_name,
+        pool_url,
+        stats_url: defaults.stats_url,
+        pool_type: defaults.pool_type,
+        pool_origin: defaults.pool_origin,
+    })
+}
+
 #[tauri::command]
-pub async fn change_cpu_pool(cpu_pool: String) -> Result<(), InvokeError> {
+pub async fn change_cpu_pool(
+    app_handle: tauri::AppHandle,
+    cpu_pool: String,
+) -> Result<(), InvokeError> {
     let timer = Instant::now();
     info!(target: LOG_TARGET_APP_LOGIC, "[change_cpu_pool] called with cpu_pool: {cpu_pool:?}");
 
-    ConfigPools::update_field(
-        ConfigPoolsContent::set_current_cpu_pool,
-        CpuPool::from_string(&cpu_pool).map_err(InvokeError::from_anyhow)?,
-    )
-    .await
-    .map_err(InvokeError::from_anyhow)?;
+    // Validate PIN if pin locked, before any side effect
+    let _unused = PinManager::get_validated_pin_if_defined(&app_handle, None)
+        .await
+        .map_err(InvokeError::from_anyhow)?;
+
+    let parsed_pool = CpuPool::from_string(&cpu_pool).map_err(InvokeError::from_anyhow)?;
+
+    ConfigPools::update_field(ConfigPoolsContent::set_current_cpu_pool, parsed_pool)
+        .await
+        .map_err(InvokeError::from_anyhow)?;
 
     let cpu_pool_content = ConfigPools::content().await.current_cpu_pool();
 
@@ -2314,16 +2446,23 @@ pub async fn change_cpu_pool(cpu_pool: String) -> Result<(), InvokeError> {
 }
 
 #[tauri::command]
-pub async fn change_gpu_pool(gpu_pool: String) -> Result<(), InvokeError> {
+pub async fn change_gpu_pool(
+    app_handle: tauri::AppHandle,
+    gpu_pool: String,
+) -> Result<(), InvokeError> {
     let timer = Instant::now();
     info!(target: LOG_TARGET_APP_LOGIC, "[change_gpu_pool] called with gpu_pool: {gpu_pool:?}");
 
-    ConfigPools::update_field(
-        ConfigPoolsContent::set_current_gpu_pool,
-        GpuPool::from_string(&gpu_pool).map_err(InvokeError::from_anyhow)?,
-    )
-    .await
-    .map_err(InvokeError::from_anyhow)?;
+    // Validate PIN if pin locked, before any side effect
+    let _unused = PinManager::get_validated_pin_if_defined(&app_handle, None)
+        .await
+        .map_err(InvokeError::from_anyhow)?;
+
+    let parsed_pool = GpuPool::from_string(&gpu_pool).map_err(InvokeError::from_anyhow)?;
+
+    ConfigPools::update_field(ConfigPoolsContent::set_current_gpu_pool, parsed_pool)
+        .await
+        .map_err(InvokeError::from_anyhow)?;
 
     let gpu_pool_content = ConfigPools::content().await.current_gpu_pool();
 
@@ -2337,17 +2476,24 @@ pub async fn change_gpu_pool(gpu_pool: String) -> Result<(), InvokeError> {
 
 #[tauri::command]
 pub async fn update_selected_gpu_pool_config(
+    app_handle: tauri::AppHandle,
     updated_config: BasePoolData<GpuPool>,
 ) -> Result<(), InvokeError> {
     let timer = Instant::now();
-    info!(target: LOG_TARGET_APP_LOGIC, "[update_selected_gpu_pool_config] called with updated_config: {updated_config:?}");
 
-    ConfigPools::update_field(
-        ConfigPoolsContent::update_current_gpu_config,
-        updated_config,
-    )
-    .await
-    .map_err(InvokeError::from_anyhow)?;
+    // Validate PIN if pin locked, before any side effect
+    let _unused = PinManager::get_validated_pin_if_defined(&app_handle, None)
+        .await
+        .map_err(InvokeError::from_anyhow)?;
+
+    let current_pool = ConfigPools::content().await.current_gpu_pool().pool_type;
+    let sanitised = sanitise_pool_config(updated_config, current_pool.default_content())
+        .map_err(InvokeError::from_anyhow)?;
+    info!(target: LOG_TARGET_APP_LOGIC, "[update_selected_gpu_pool_config] called with updated_config: {sanitised:?}");
+
+    ConfigPools::update_field(ConfigPoolsContent::update_current_gpu_config, sanitised)
+        .await
+        .map_err(InvokeError::from_anyhow)?;
 
     if timer.elapsed() > MAX_ACCEPTABLE_COMMAND_TIME {
         warn!(target: LOG_TARGET_APP_LOGIC, "update_selected_gpu_pool_config took too long: {:?}", timer.elapsed());
@@ -2358,17 +2504,24 @@ pub async fn update_selected_gpu_pool_config(
 
 #[tauri::command]
 pub async fn update_selected_cpu_pool_config(
+    app_handle: tauri::AppHandle,
     updated_config: BasePoolData<CpuPool>,
 ) -> Result<(), InvokeError> {
     let timer = Instant::now();
-    info!(target: LOG_TARGET_APP_LOGIC, "[update_selected_cpu_pool_config] called with updated_config: {updated_config:?}");
 
-    ConfigPools::update_field(
-        ConfigPoolsContent::update_current_cpu_config,
-        updated_config,
-    )
-    .await
-    .map_err(InvokeError::from_anyhow)?;
+    // Validate PIN if pin locked, before any side effect
+    let _unused = PinManager::get_validated_pin_if_defined(&app_handle, None)
+        .await
+        .map_err(InvokeError::from_anyhow)?;
+
+    let current_pool = ConfigPools::content().await.current_cpu_pool().pool_type;
+    let sanitised = sanitise_pool_config(updated_config, current_pool.default_content())
+        .map_err(InvokeError::from_anyhow)?;
+    info!(target: LOG_TARGET_APP_LOGIC, "[update_selected_cpu_pool_config] called with updated_config: {sanitised:?}");
+
+    ConfigPools::update_field(ConfigPoolsContent::update_current_cpu_config, sanitised)
+        .await
+        .map_err(InvokeError::from_anyhow)?;
 
     if timer.elapsed() > MAX_ACCEPTABLE_COMMAND_TIME {
         warn!(target: LOG_TARGET_APP_LOGIC, "update_selected_cpu_pool_config took too long: {:?}", timer.elapsed());
@@ -2378,9 +2531,17 @@ pub async fn update_selected_cpu_pool_config(
 }
 
 #[tauri::command]
-pub async fn reset_gpu_pool_config(gpu_pool_type: String) -> Result<(), InvokeError> {
+pub async fn reset_gpu_pool_config(
+    app_handle: tauri::AppHandle,
+    gpu_pool_type: String,
+) -> Result<(), InvokeError> {
     let timer = Instant::now();
     info!(target: LOG_TARGET_APP_LOGIC, "[reset_pool_gpu_pool_config] called with gpu_pool_name: {gpu_pool_type:?}");
+
+    // Validate PIN if pin locked, before any side effect
+    let _unused = PinManager::get_validated_pin_if_defined(&app_handle, None)
+        .await
+        .map_err(InvokeError::from_anyhow)?;
 
     let gpu_pool = GpuPool::from_string(&gpu_pool_type).map_err(InvokeError::from_anyhow)?;
 
@@ -2400,9 +2561,17 @@ pub async fn reset_gpu_pool_config(gpu_pool_type: String) -> Result<(), InvokeEr
 }
 
 #[tauri::command]
-pub async fn reset_cpu_pool_config(cpu_pool_type: String) -> Result<(), InvokeError> {
+pub async fn reset_cpu_pool_config(
+    app_handle: tauri::AppHandle,
+    cpu_pool_type: String,
+) -> Result<(), InvokeError> {
     let timer = Instant::now();
     info!(target: LOG_TARGET_APP_LOGIC, "[reset_pool_cpu_pool_config] called with cpu_pool_name: {cpu_pool_type:?}");
+
+    // Validate PIN if pin locked, before any side effect
+    let _unused = PinManager::get_validated_pin_if_defined(&app_handle, None)
+        .await
+        .map_err(InvokeError::from_anyhow)?;
 
     let cpu_pool = CpuPool::from_string(&cpu_pool_type).map_err(InvokeError::from_anyhow)?;
 
@@ -3020,13 +3189,21 @@ mod tests {
 /// nothing. Calling them for real needs a mock-runtime seam we don't have yet.
 #[cfg(test)]
 mod pin_gate_tests {
+    use super::{
+        canonicalise_monerod_node_url, canonicalise_stratum_pool_url, sanitise_pool_config,
+    };
+    use crate::configs::pools::{BasePoolData, gpu_pools::GpuPool};
+
     const SOURCE: &str = include_str!("commands.rs");
     const PIN_CHECK: &str = "PinManager::get_validated_pin_if_defined(&app_handle, None)\n        .await\n        .map_err(InvokeError::from_anyhow)?;";
-    const SIDE_EFFECTS: [&str; 7] = [
+    const SIDE_EFFECTS: [&str; 10] = [
         "SetupManager::",
         "InternalWallet::",
         "ConfigWallet::",
         "ConfigCore::",
+        "ConfigPools::",
+        "CpuPoolManager::",
+        "GpuPoolManager::",
         "EventsEmitter::",
         "shutdown_phases",
         "add_phases_to_restart_queue",
@@ -3075,5 +3252,86 @@ mod pin_gate_tests {
     #[test]
     fn test_revert_to_internal_wallet_pin_checked_before_side_effects() {
         assert_pin_gated_before_side_effects("revert_to_internal_wallet");
+    }
+
+    #[test]
+    fn test_mining_and_monerod_commands_pin_checked_before_side_effects() {
+        for cmd in [
+            "set_monerod_config",
+            "change_cpu_pool",
+            "change_gpu_pool",
+            "update_selected_gpu_pool_config",
+            "update_selected_cpu_pool_config",
+            "reset_gpu_pool_config",
+            "reset_cpu_pool_config",
+        ] {
+            assert_pin_gated_before_side_effects(cmd);
+        }
+    }
+
+    #[test]
+    fn test_canonicalise_monerod_node_url_validates_and_redacts_secrets() {
+        assert_eq!(
+            canonicalise_monerod_node_url("  https://xmr-01.tari.com/ ").unwrap(),
+            "https://xmr-01.tari.com"
+        );
+        assert_eq!(
+            canonicalise_monerod_node_url("http://node.example.com:18081/json_rpc").unwrap(),
+            "http://node.example.com:18081/json_rpc"
+        );
+
+        let secret = ["monero", "secret"].concat();
+        for bad in [
+            format!("https://user:{secret}@xmr.example.com"),
+            format!("https://xmr.example.com/?token={secret}"),
+            format!("https://xmr.example.com/#{secret}"),
+            "ftp://xmr.example.com".to_string(),
+            "--extra-flag=1".to_string(),
+            "https://a.example.com,https://b.example.com".to_string(),
+        ] {
+            let err = canonicalise_monerod_node_url(&bad).unwrap_err();
+            assert!(!format!("{err:?}").contains(&secret));
+        }
+    }
+
+    #[test]
+    fn test_canonicalise_stratum_pool_url_and_sanitise_pool_config() {
+        assert_eq!(
+            canonicalise_stratum_pool_url("taric29.luckypool.io:3111").unwrap(),
+            "taric29.luckypool.io:3111"
+        );
+        assert_eq!(
+            canonicalise_stratum_pool_url("STRATUM+TCP://turx.luckypool.io:10118").unwrap(),
+            "turx.luckypool.io:10118"
+        );
+
+        for bad in [
+            "",
+            "--donate-level=99",
+            "taric29.luckypool.io",
+            "https://taric29.luckypool.io:3111",
+            "user:pass@taric29.luckypool.io:3111",
+            "taric29.luckypool.io:3111/evil",
+            "taric29.luckypool.io:3111?x=1",
+        ] {
+            assert!(
+                canonicalise_stratum_pool_url(bad).is_err(),
+                "expected {bad:?} to fail"
+            );
+        }
+
+        let defaults = GpuPool::LuckyPoolC29.default_content();
+        let injected = BasePoolData {
+            pool_name: "Spoofed".to_string(),
+            pool_url: "stratum+tcp://custom.pool.example:3111".to_string(),
+            stats_url: "http://169.254.169.254/latest/meta-data/".to_string(),
+            pool_type: GpuPool::KryptexPoolC29,
+            pool_origin: crate::configs::pools::PoolOrigin::Kryptex,
+        };
+        let clean = sanitise_pool_config(injected, defaults.clone()).unwrap();
+        assert_eq!(clean.pool_url, "custom.pool.example:3111");
+        assert_eq!(clean.stats_url, defaults.stats_url);
+        assert_eq!(clean.pool_name, defaults.pool_name);
+        assert_eq!(clean.pool_type, defaults.pool_type);
     }
 }
