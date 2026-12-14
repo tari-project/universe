@@ -1273,10 +1273,12 @@ impl InternalWallet {
             return Ok(seed);
         }
 
-        log::error!(target: LOG_TARGET_APP_LOGIC, "[get_tari_seed] No Tari seed decode derives the recorded wallet address.");
         if pin_provided {
+            // An ordinary typo: the UI already says the PIN was wrong.
+            log::info!(target: LOG_TARGET_APP_LOGIC, "[get_tari_seed] The entered PIN does not decode the Tari seed.");
             Err(anyhow!("Wrong PIN entered!"))
         } else {
+            log::error!(target: LOG_TARGET_APP_LOGIC, "[get_tari_seed] No Tari seed decode derives the recorded wallet address.");
             // The plain decode failed the proof, so the stored blob is enciphered even though the
             // config says no PIN is set. Callers can recover by asking for one.
             Err(SeedNeedsPin.into())
