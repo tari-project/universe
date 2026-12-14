@@ -11,7 +11,12 @@ import { StepChip } from '@app/containers/floating/security/common.styles.ts';
 import { useExchangeStore } from '@app/store/useExchangeStore.ts';
 
 const pinArr = Array.from({ length: DEFAULT_PIN_LENGTH }, (_, i) => i);
-export default function CreatePin({ onClose, onSubmit }: { onClose?: () => void; onSubmit: (pin: string) => void }) {
+interface CreatePinProps {
+    onClose?: () => void;
+    onSubmit: (pin: string) => void;
+    isSubmitting?: boolean;
+}
+export default function CreatePin({ onClose, onSubmit, isSubmitting = false }: CreatePinProps) {
     const isExchangeMiner = useExchangeStore((s) => s.currentExchangeMinerId !== 'universal');
     const { t } = useTranslation(['wallet', 'staged-security']);
 
@@ -33,7 +38,7 @@ export default function CreatePin({ onClose, onSubmit }: { onClose?: () => void;
             setInitialCode(codeValue);
             setIsConfirm(true);
             methods.reset();
-        } else {
+        } else if (codeValue.length === DEFAULT_PIN_LENGTH && codeValue === initialCode) {
             onSubmit(codeValue);
         }
     }
@@ -58,7 +63,7 @@ export default function CreatePin({ onClose, onSubmit }: { onClose?: () => void;
     }, [currentCode, initialCode, isConfirm]);
 
     const context = !isConfirm ? '' : 'confirm';
-    const submitDisabled = currentCode.length !== DEFAULT_PIN_LENGTH || (isConfirm && noMatch);
+    const submitDisabled = isSubmitting || currentCode.length !== DEFAULT_PIN_LENGTH || (isConfirm && noMatch);
 
     return (
         <FormProvider {...methods}>
