@@ -35,6 +35,10 @@ export const ActionButton = styled(m.button)`
     }
 `;
 
+export const AddressTooltipPosition = styled.div`
+    z-index: 100;
+`;
+
 export const AddressTooltip = styled(m.div)`
     width: 140px;
 
