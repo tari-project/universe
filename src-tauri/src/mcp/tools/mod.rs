@@ -103,19 +103,17 @@ struct GetTransactionHistoryParams {
 
 #[derive(Deserialize, JsonSchema)]
 struct ScheduleMiningWindowParams {
-    /// Unique identifier for the scheduled event
-    event_id: String,
     /// Mining mode to use during the window (e.g., Eco, Turbo, Ludicrous)
     mining_mode: String,
     /// Start hour in 12-hour format (1-12)
     start_hour: i64,
-    /// Start minute (0-59, defaults to 0)
+    /// Start minute: 0-55 in steps of 5 (defaults to 0)
     start_minute: Option<i64>,
     /// Start time period: "AM" or "PM"
     start_period: String,
     /// End hour in 12-hour format (1-12)
     end_hour: i64,
-    /// End minute (0-59, defaults to 0)
+    /// End minute: 0-55 in steps of 5 (defaults to 0)
     end_minute: Option<i64>,
     /// End time period: "AM" or "PM"
     end_period: String,
@@ -580,10 +578,10 @@ impl TariMcpHandler {
         result
     }
 
-    /// Schedule recurring daily mining during a time window.
+    /// Schedule recurring daily mining during a time window, replacing the mining_schedule the UI manages.
     #[tool(
         name = "schedule_mining_window",
-        description = "Schedule recurring daily mining during a time window (e.g., 10 PM to 6 AM in Ludicrous mode)"
+        description = "Schedule recurring daily mining during a time window (e.g., 10 PM to 6 AM in Ludicrous mode). Replaces the single mining_schedule event managed by the app."
     )]
     async fn schedule_mining_window(
         &self,
@@ -594,7 +592,7 @@ impl TariMcpHandler {
         }
         let start = Instant::now();
         info!(target: LOG_TARGET_APP_LOGIC, "MCP: schedule_mining_window called (id={}, mode={}, start={}:{:02} {}, end={}:{:02} {})",
-            params.event_id, params.mining_mode,
+            scheduler::SCHEDULER_EVENT_ID, params.mining_mode,
             params.start_hour, params.start_minute.unwrap_or(0), params.start_period,
             params.end_hour, params.end_minute.unwrap_or(0), params.end_period);
         self.audit_tool_call(
@@ -605,7 +603,6 @@ impl TariMcpHandler {
         )
         .await;
         let result = scheduler::schedule_mining_window(scheduler::MiningWindowParams {
-            event_id: params.event_id,
             mining_mode: params.mining_mode,
             start_hour: params.start_hour,
             start_minute: params.start_minute,
