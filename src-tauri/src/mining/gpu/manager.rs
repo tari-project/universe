@@ -44,6 +44,7 @@ use crate::{
         trait_config::ConfigImpl,
     },
     events_emitter::EventsEmitter,
+    hardware::hardware_status_monitor::HardwareStatusMonitor,
     internal_wallet::InternalWallet,
     mining::{
         GpuConnectionType, MinerControlsState, MiningError,
@@ -538,10 +539,15 @@ impl GpuManager {
 
             self.stop_mining().await.ok();
 
-            self.selected_miner = miner_type.clone();
+            let detected_devices = adapter.get_gpu_devices().to_vec();
+            let marked_unhealthy =
+                self.apply_switched_miner_devices(miner_type.clone(), detected_devices);
             self.process_watcher.adapter = adapter;
             info!(target: LOG_TARGET_APP_LOGIC, "Set selected gpu miner interface in process watcher");
             EventsEmitter::emit_update_selected_gpu_miner(miner_cloned.miner_type).await;
+            if marked_unhealthy {
+                EventsEmitter::emit_available_gpu_miners(self.available_miners.clone()).await;
+            }
             GpuPoolManager::handle_miner_switch(new_miner.clone()).await;
         } else {
             return Err(anyhow::anyhow!("Selected gpu miner is not available"));
@@ -562,6 +568,9 @@ impl GpuManager {
     ) -> Result<(), anyhow::Error> {
         self.switch_miner(new_miner.clone()).await?;
         ConfigMining::update_field(ConfigMiningContent::set_gpu_miner_type, new_miner).await?;
+        HardwareStatusMonitor::current()
+            .decide_if_gpu_mining_is_recommended(&self.detected_devices)
+            .await?;
         Ok(())
     }
 
@@ -669,36 +678,54 @@ impl GpuManager {
         Ok(())
     }
 
-    /// Should iterate over available miners and detect devices for each of them
-    /// If at least one miner detects devices, we consider the detection successful
-    ///  If detection fails for some of the miners we need to remove them from available miners
-    /// If no miners are left, we return an error
-    pub async fn detect_devices(&mut self) -> Result<(), anyhow::Error> {
-        let mut successful_detection = false;
-        let mut healthy_miners = vec![];
-        let mut unhealthy_miners = vec![];
-        let mut detected_devices = vec![];
+    fn apply_switched_miner_devices(
+        &mut self,
+        miner_type: GpuMinerType,
+        detected_devices: Vec<GpuCommonInformation>,
+    ) -> bool {
+        let all_refused = !detected_devices.iter().any(GpuCommonInformation::can_mine);
+        if all_refused {
+            let reason = refusal_reason(&detected_devices);
+            self.set_miner_health(&miner_type, false, Some(reason));
+        }
+        self.selected_miner = miner_type;
+        self.detected_devices = detected_devices;
+        all_refused
+    }
 
-        // Iterate in priority order so the devices the highest priority miner sees are the ones
-        // that end up published last, instead of depending on the hash map iteration order
-        for miner_type in MINERS_PRIORITY.iter().rev() {
-            if !self.available_miners.contains_key(miner_type) {
-                continue;
-            }
-            let mut adapter = self.resolve_miner_interface(miner_type);
-            let detection_result = adapter.detect_devices().await;
+    fn apply_detection_results(
+        &mut self,
+        saved_miner: &GpuMinerType,
+        results: Vec<(
+            GpuMinerType,
+            Result<Vec<GpuCommonInformation>, anyhow::Error>,
+        )>,
+    ) -> Result<(), anyhow::Error> {
+        let mut successful_detection = false;
+        let mut healthy_miners = Vec::new();
+        let mut unhealthy_miners = Vec::new();
+        let mut devices_by_miner = HashMap::new();
+
+        for (miner_type, detection_result) in results {
             match detection_result {
-                Ok(_) => {
+                Ok(devices) => {
                     successful_detection = true;
-                    if *miner_type == self.selected_miner {
-                        detected_devices = adapter.get_gpu_devices().to_vec();
+                    if devices.iter().any(GpuCommonInformation::can_mine) {
+                        healthy_miners.push(miner_type.clone());
+                        info!(target: LOG_TARGET_APP_LOGIC, "Devices detected with miner: {miner_type}");
+                    } else {
+                        let reason = refusal_reason(&devices);
+                        info!(
+                            target: LOG_TARGET_APP_LOGIC,
+                            "Miner {miner_type} refused every detected GPU: {reason}"
+                        );
+                        unhealthy_miners.push((miner_type.clone(), reason));
                     }
-                    healthy_miners.push(miner_type.clone());
-                    info!(target: LOG_TARGET_APP_LOGIC, "Devices detected with miner: {miner_type}");
+                    devices_by_miner.insert(miner_type, devices);
                 }
                 Err(e) => {
                     error!(target: LOG_TARGET_APP_LOGIC, "Device detection failed for miner {miner_type}: {e}");
-                    unhealthy_miners.push(miner_type.clone());
+                    unhealthy_miners.push((miner_type, "Device detection failed".to_string()));
                 }
             }
         }
@@ -709,25 +736,60 @@ impl GpuManager {
             self.set_miner_health(&miner_type, true, None);
         }
 
-        for miner_type in unhealthy_miners {
-            self.set_miner_health(
-                &miner_type,
-                false,
-                Some("Device detection failed".to_string()),
-            );
+        for (miner_type, reason) in unhealthy_miners {
+            self.set_miner_health(&miner_type, false, Some(reason));
             info!(target: LOG_TARGET_APP_LOGIC, "Marked miner {miner_type} as unhealthy due to detection failure");
         }
 
         if !successful_detection {
+            self.detected_devices.clear();
             return Err(anyhow::anyhow!("No miners detected any devices"));
         }
-        self.detected_devices = detected_devices;
+
+        let resolved_miner = resolve_selected_miner(saved_miner, &self.available_miners);
+        self.detected_devices = resolved_miner
+            .as_ref()
+            .and_then(|miner_type| devices_by_miner.remove(miner_type))
+            .or_else(|| {
+                std::iter::once(saved_miner)
+                    .chain(MINERS_PRIORITY)
+                    .find_map(|miner_type| devices_by_miner.remove(miner_type))
+            })
+            .unwrap_or_default();
+
+        Ok(())
+    }
+
+    /// Should iterate over available miners and detect devices for each of them
+    /// If at least one miner detects devices, we consider the detection successful
+    ///  If detection fails for some of the miners we need to remove them from available miners
+    /// If no miners are left, we return an error
+    pub async fn detect_devices(&mut self) -> Result<(), anyhow::Error> {
+        let saved_miner = ConfigMining::content().await.gpu_miner_type().clone();
+        let mut results = Vec::new();
+
+        // Iterate in priority order so the devices the highest priority miner sees are the ones
+        // that end up published last, instead of depending on the hash map iteration order
+        for miner_type in MINERS_PRIORITY.iter().rev() {
+            if !self.available_miners.contains_key(miner_type) {
+                continue;
+            }
+            let mut adapter = self.resolve_miner_interface(miner_type);
+            let detection_result = adapter
+                .detect_devices()
+                .await
+                .map(|()| adapter.get_gpu_devices().to_vec());
+            results.push((miner_type.clone(), detection_result));
+        }
+
+        self.apply_detection_results(&saved_miner, results)?;
+        EventsEmitter::emit_detected_devices(self.detected_devices.clone()).await;
         EventsEmitter::emit_available_gpu_miners(self.available_miners.clone()).await;
 
         Ok(())
     }
 
-    /// The devices the selected miner found, as of the last [`Self::detect_devices`] call.
+    /// The devices the resolved or selected miner found, as of the last detection or miner switch.
     pub fn detected_devices(&self) -> &[GpuCommonInformation] {
         &self.detected_devices
     }
@@ -835,6 +897,14 @@ impl GpuManager {
     pub fn handle_mining_pool_change(_enabled: bool) {
         todo!()
     }
+}
+
+fn refusal_reason(devices: &[GpuCommonInformation]) -> String {
+    devices
+        .iter()
+        .find(|device| device.is_known_unmineable())
+        .and_then(|device| device.unsupported_reason.clone())
+        .unwrap_or_else(|| "No detected GPU can mine C29".to_string())
 }
 
 #[cfg(test)]
@@ -945,5 +1015,200 @@ mod tests {
             .insert(GpuMinerType::LolMiner, miner);
 
         assert!(manager.is_solo_mining_supported());
+    }
+
+    fn test_device(
+        name: &str,
+        is_mineable: Option<bool>,
+        unsupported_reason: Option<&str>,
+    ) -> GpuCommonInformation {
+        GpuCommonInformation {
+            name: name.to_string(),
+            device_id: 0,
+            vendor: "NVIDIA".to_string(),
+            memory_mb: Some(16384),
+            is_mineable,
+            unsupported_reason: unsupported_reason.map(str::to_string),
+        }
+    }
+
+    #[tokio::test]
+    async fn fallback_miner_devices_are_kept_when_lolminer_fails_detection() {
+        let mut manager = GpuManager::new();
+        manager.load_miner(GpuMinerType::LolMiner, true, None).await;
+        manager
+            .load_miner(GpuMinerType::TariMiner, true, None)
+            .await;
+
+        let tariminer_gpu = test_device("NVIDIA GeForce RTX 5090", None, None);
+        manager
+            .apply_detection_results(
+                &GpuMinerType::LolMiner,
+                vec![
+                    (GpuMinerType::TariMiner, Ok(vec![tariminer_gpu.clone()])),
+                    (
+                        GpuMinerType::LolMiner,
+                        Err(anyhow::anyhow!("AV quarantined lolMiner")),
+                    ),
+                ],
+            )
+            .expect("TariMiner detected a usable GPU");
+
+        assert!(!manager.available_miners[&GpuMinerType::LolMiner].is_healthy);
+        assert!(manager.available_miners[&GpuMinerType::TariMiner].is_healthy);
+        assert_eq!(manager.detected_devices(), &[tariminer_gpu]);
+    }
+
+    #[tokio::test]
+    async fn saved_miner_devices_win_when_multiple_miners_pass_detection() {
+        let mut manager = GpuManager::new();
+        manager.load_miner(GpuMinerType::LolMiner, true, None).await;
+        manager
+            .load_miner(GpuMinerType::TariMiner, true, None)
+            .await;
+
+        let lolminer_gpu = test_device("Radeon RX 7900 XTX (lolMiner)", Some(true), None);
+        let tariminer_gpu = test_device("Radeon RX 7900 XTX (TARI.Miner)", None, None);
+        manager
+            .apply_detection_results(
+                &GpuMinerType::TariMiner,
+                vec![
+                    (GpuMinerType::TariMiner, Ok(vec![tariminer_gpu.clone()])),
+                    (GpuMinerType::LolMiner, Ok(vec![lolminer_gpu])),
+                ],
+            )
+            .expect("both miners detected devices");
+
+        assert_eq!(manager.detected_devices(), &[tariminer_gpu]);
+    }
+
+    #[tokio::test]
+    async fn miner_whose_every_device_is_refused_is_unhealthy_and_falls_back_to_usable_sibling() {
+        let mut manager = GpuManager::new();
+        manager.load_miner(GpuMinerType::LolMiner, true, None).await;
+        manager
+            .load_miner(GpuMinerType::TariMiner, true, None)
+            .await;
+
+        let refused_by_lolminer = test_device(
+            "NVIDIA GeForce RTX 5090",
+            Some(false),
+            Some("Unsupported device or driver version."),
+        );
+        let usable_on_tariminer = test_device("NVIDIA GeForce RTX 5090", None, None);
+        manager
+            .apply_detection_results(
+                &GpuMinerType::LolMiner,
+                vec![
+                    (
+                        GpuMinerType::TariMiner,
+                        Ok(vec![usable_on_tariminer.clone()]),
+                    ),
+                    (GpuMinerType::LolMiner, Ok(vec![refused_by_lolminer])),
+                ],
+            )
+            .expect("TariMiner supports the GPU");
+
+        assert!(!manager.available_miners[&GpuMinerType::LolMiner].is_healthy);
+        assert_eq!(
+            manager.available_miners[&GpuMinerType::LolMiner]
+                .last_error
+                .as_deref(),
+            Some("Unsupported device or driver version.")
+        );
+        assert!(manager.available_miners[&GpuMinerType::TariMiner].is_healthy);
+        assert_eq!(
+            resolve_selected_miner(&GpuMinerType::LolMiner, &manager.available_miners),
+            Some(GpuMinerType::TariMiner)
+        );
+        assert_eq!(manager.detected_devices(), &[usable_on_tariminer]);
+    }
+
+    #[tokio::test]
+    async fn refused_devices_are_still_reported_when_no_miner_can_mine() {
+        let mut manager = GpuManager::new();
+        manager.load_miner(GpuMinerType::LolMiner, true, None).await;
+        manager
+            .load_miner(GpuMinerType::TariMiner, true, None)
+            .await;
+
+        let refused_igpu = test_device(
+            "AMD Radeon (TM) Graphics",
+            Some(false),
+            Some("Unsupported device or driver version."),
+        );
+        manager
+            .apply_detection_results(
+                &GpuMinerType::LolMiner,
+                vec![
+                    (
+                        GpuMinerType::TariMiner,
+                        Err(anyhow::anyhow!("No supported GPU devices found")),
+                    ),
+                    (GpuMinerType::LolMiner, Ok(vec![refused_igpu.clone()])),
+                ],
+            )
+            .expect("hardware enumeration succeeded even though C29 was refused");
+
+        assert!(!manager.has_healthy_miner());
+        assert_eq!(manager.detected_devices(), &[refused_igpu]);
+    }
+
+    #[tokio::test]
+    async fn all_miners_failing_detection_clears_stale_devices_and_errors() {
+        let mut manager = GpuManager::new();
+        manager.load_miner(GpuMinerType::LolMiner, true, None).await;
+        manager.detected_devices = vec![test_device("Stale GPU", Some(true), None)];
+
+        let result = manager.apply_detection_results(
+            &GpuMinerType::LolMiner,
+            vec![(
+                GpuMinerType::LolMiner,
+                Err(anyhow::anyhow!("No supported GPU devices found")),
+            )],
+        );
+
+        assert!(result.is_err());
+        assert!(manager.detected_devices().is_empty());
+        assert!(!manager.has_healthy_miner());
+    }
+
+    #[tokio::test]
+    async fn switching_miners_updates_detected_devices_and_marks_all_refused_miner_unhealthy() {
+        let mut manager = GpuManager::new();
+        manager.load_miner(GpuMinerType::LolMiner, true, None).await;
+        manager
+            .load_miner(GpuMinerType::TariMiner, false, Some("crashed".to_string()))
+            .await;
+
+        let tariminer_gpu = test_device("NVIDIA GeForce RTX 5090", None, None);
+        assert!(
+            !manager
+                .apply_switched_miner_devices(GpuMinerType::TariMiner, vec![tariminer_gpu.clone()])
+        );
+
+        assert_eq!(*manager.selected_miner(), GpuMinerType::TariMiner);
+        assert_eq!(manager.detected_devices(), &[tariminer_gpu]);
+        // A runtime crash latch stays clear only once the miner actually mines (`handle_healthy_miner`).
+        assert!(!manager.available_miners[&GpuMinerType::TariMiner].is_healthy);
+
+        let refused_gpu = test_device(
+            "NVIDIA GeForce RTX 5090",
+            Some(false),
+            Some("Unsupported device or driver version."),
+        );
+        assert!(
+            manager.apply_switched_miner_devices(GpuMinerType::LolMiner, vec![refused_gpu.clone()])
+        );
+
+        assert_eq!(*manager.selected_miner(), GpuMinerType::LolMiner);
+        assert_eq!(manager.detected_devices(), &[refused_gpu]);
+        assert!(!manager.available_miners[&GpuMinerType::LolMiner].is_healthy);
+        assert_eq!(
+            manager.available_miners[&GpuMinerType::LolMiner]
+                .last_error
+                .as_deref(),
+            Some("Unsupported device or driver version.")
+        );
     }
 }
