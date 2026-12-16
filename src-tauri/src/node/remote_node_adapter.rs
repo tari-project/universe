@@ -91,23 +91,81 @@ impl RemoteNodeAdapter {
 
     // Expected format currently: https://grpc.<network>.tari.com:443
     pub fn set_grpc_address(&mut self, grpc_address: String) -> Result<(), anyhow::Error> {
-        let has_scheme = grpc_address.starts_with("http");
-        let is_https = grpc_address.starts_with("https");
-        if !has_scheme {
-            let parts = grpc_address.split(':').collect::<Vec<&str>>();
-            let port = parts[1].parse::<u16>()?;
-            let scheme = if port == 443 { "https://" } else { "http://" };
-            self.grpc_address = Some((
-                format!("{}{}", scheme, parts[0]),
-                if is_https { 443 } else { 80 },
-            ));
-            return Ok(());
-        }
-
-        let parts = grpc_address.split(':').collect::<Vec<&str>>();
-        self.grpc_address = Some((format!("{}:{}", parts[0], parts[1]), parts[2].parse()?));
+        let parsed = parse_grpc_endpoint(&grpc_address)?;
+        self.grpc_address = Some(parsed);
         Ok(())
     }
+}
+
+fn parse_grpc_endpoint(raw: &str) -> Result<(String, u16), anyhow::Error> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        anyhow::bail!("Remote base node gRPC address cannot be empty");
+    }
+
+    if trimmed.contains("://") {
+        let parsed = url::Url::parse(trimmed)
+            .map_err(|e| anyhow::anyhow!("Invalid remote base node gRPC URL: {e}"))?;
+        let scheme = parsed.scheme();
+        if scheme != "http" && scheme != "https" {
+            anyhow::bail!("Unsupported gRPC URL scheme {scheme:?}; expected http or https");
+        }
+        if !parsed.username().is_empty() || parsed.password().is_some() {
+            anyhow::bail!("User credentials are not permitted in remote base node gRPC address");
+        }
+        if !matches!(parsed.path(), "" | "/") {
+            anyhow::bail!("Path segments are not permitted in remote base node gRPC address");
+        }
+        if parsed.query().is_some() || parsed.fragment().is_some() {
+            anyhow::bail!(
+                "Query strings and fragments are not permitted in remote base node gRPC address"
+            );
+        }
+        let host = parsed
+            .host_str()
+            .filter(|h| !h.is_empty())
+            .ok_or_else(|| anyhow::anyhow!("Missing host in remote base node gRPC address"))?;
+        let port = parsed
+            .port_or_known_default()
+            .filter(|p| *p != 0)
+            .ok_or_else(|| {
+                anyhow::anyhow!("Invalid or missing port in remote base node gRPC address")
+            })?;
+        return Ok((format!("{scheme}://{host}"), port));
+    }
+
+    let authority = trimmed.strip_suffix('/').unwrap_or(trimmed);
+    let port_str = if let Some(rest) = authority.strip_prefix('[') {
+        let (_, after_bracket) = rest.split_once(']').ok_or_else(|| {
+            anyhow::anyhow!("Unclosed IPv6 bracket in remote base node gRPC address")
+        })?;
+        after_bracket
+            .strip_prefix(':')
+            .ok_or_else(|| anyhow::anyhow!("Explicit port is required when scheme is omitted"))?
+    } else {
+        let (host_part, port_part) = authority
+            .rsplit_once(':')
+            .ok_or_else(|| anyhow::anyhow!("Explicit port is required when scheme is omitted"))?;
+        if host_part.is_empty() || host_part.contains(':') {
+            anyhow::bail!(
+                "Invalid host or unbracketed IPv6 literal in remote base node gRPC address"
+            );
+        }
+        port_part
+    };
+
+    let explicit_port = port_str
+        .parse::<u16>()
+        .map_err(|e| anyhow::anyhow!("Invalid port in remote base node gRPC address: {e}"))?;
+    if explicit_port == 0 {
+        anyhow::bail!("Port 0 is not valid for a remote base node gRPC address");
+    }
+    let inferred_scheme = if explicit_port == 443 {
+        "https"
+    } else {
+        "http"
+    };
+    parse_grpc_endpoint(&format!("{inferred_scheme}://{authority}"))
 }
 
 #[async_trait]
@@ -239,15 +297,121 @@ impl ProcessInstanceTrait for NullProcessInstance {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tari_transaction_components::consensus::ConsensusManagerBuilder;
+
+    fn test_adapter() -> RemoteNodeAdapter {
+        let (tx, _rx) = watch::channel(BaseNodeStatus::default());
+        let consensus = ConsensusManagerBuilder::new(Network::Esmeralda).build();
+        RemoteNodeAdapter::new(tx, consensus)
+    }
 
     #[tokio::test]
     async fn start_after_stop_clears_the_shutdown_latch() {
         let mut instance = NullProcessInstance {
             shutdown: Shutdown::new(),
         };
-        instance.stop().await.unwrap();
+        instance.stop().await.expect("stop succeeds");
         assert!(instance.is_shutdown_triggered());
-        instance.start(TaskTracker::new()).await.unwrap();
+        instance
+            .start(TaskTracker::new())
+            .await
+            .expect("start succeeds");
         assert!(!instance.is_shutdown_triggered());
+    }
+
+    #[test]
+    fn unschemed_host_and_port_preserves_custom_and_tls_ports() {
+        let mut adapter = test_adapter();
+        adapter
+            .set_grpc_address("192.168.1.50:18142".to_string())
+            .expect("custom port should parse");
+        assert_eq!(
+            adapter.get_grpc_address(),
+            Some(("http://192.168.1.50".to_string(), 18142))
+        );
+
+        adapter
+            .set_grpc_address("grpc.tari.com:443".to_string())
+            .expect("tls port should parse");
+        assert_eq!(
+            adapter.get_grpc_address(),
+            Some(("https://grpc.tari.com".to_string(), 443))
+        );
+
+        adapter
+            .set_grpc_address("example.com:80".to_string())
+            .expect("port 80 should parse");
+        assert_eq!(
+            adapter.get_grpc_address(),
+            Some(("http://example.com".to_string(), 80))
+        );
+
+        adapter
+            .set_grpc_address("[::1]:18142".to_string())
+            .expect("unschemed bracketed ipv6 should parse");
+        assert_eq!(
+            adapter.get_grpc_address(),
+            Some(("http://[::1]".to_string(), 18142))
+        );
+    }
+
+    #[test]
+    fn schemed_default_port_uppercase_trailing_slash_and_ipv6_parse_cleanly() {
+        let mut adapter = test_adapter();
+        adapter
+            .set_grpc_address("https://grpc.tari.com".to_string())
+            .expect("https default port should resolve to 443");
+        assert_eq!(
+            adapter.get_grpc_address(),
+            Some(("https://grpc.tari.com".to_string(), 443))
+        );
+
+        adapter
+            .set_grpc_address("  HTTPS://Example.COM:443/  ".to_string())
+            .expect("uppercase scheme and trailing slash should parse");
+        assert_eq!(
+            adapter.get_grpc_address(),
+            Some(("https://example.com".to_string(), 443))
+        );
+
+        adapter
+            .set_grpc_address("http://[::1]:18142".to_string())
+            .expect("bracketed ipv6 endpoint should parse");
+        assert_eq!(
+            adapter.get_grpc_address(),
+            Some(("http://[::1]".to_string(), 18142))
+        );
+    }
+
+    #[test]
+    fn malformed_or_unsupported_grpc_addresses_fail_without_panicking_or_mutating() {
+        let mut adapter = test_adapter();
+        adapter
+            .set_grpc_address("https://grpc.tari.com:443".to_string())
+            .expect("valid baseline");
+
+        for invalid in [
+            "",
+            "   ",
+            "grpc.tari.com",
+            "httpx://grpc.tari.com:443",
+            "ftp://grpc.tari.com:21",
+            "http://127.0.0.1:0",
+            "127.0.0.1:0",
+            "https://user:pass@grpc.tari.com:443",
+            "https://grpc.tari.com:443/v1",
+            "https://grpc.tari.com:443?foo=bar",
+            "https://grpc.tari.com:443#frag",
+        ] {
+            assert!(
+                adapter.set_grpc_address(invalid.to_string()).is_err(),
+                "expected {invalid:?} to be rejected"
+            );
+            assert_eq!(
+                adapter.get_grpc_address(),
+                Some(("https://grpc.tari.com".to_string(), 443)),
+                "rejected input {invalid:?} must not clobber existing endpoint"
+            );
+        }
     }
 }
