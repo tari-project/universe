@@ -235,9 +235,15 @@ export default function L2Activity({ account, filter }: { account?: L2Account; f
                                     value: `${selected.amount < 0 ? '-' : '+'}${detail(Math.abs(selected.amount))}`,
                                 },
                                 { label: t('l2.details.source'), value: t(`l2.source.${selected.source}`) },
+                                {
+                                    label: t('details.direction'),
+                                    value: selected.amount < 0 ? t('common:sent') : t('common:received'),
+                                },
                                 { label: t('l2.details.date'), value: date(selected.timestamp) },
                                 { label: t('l2.details.transaction-id'), value: selected.transaction_id },
-                                { label: t('l2.details.status'), value: tx?.status },
+                                // A history row only exists once the L2 has applied the change, so a
+                                // movement this wallet never submitted is already settled.
+                                { label: t('l2.details.status'), value: tx?.status ?? t('details.status-confirmed') },
                                 { label: t('l2.details.fee'), value: tx?.fee != null ? detail(tx.fee) : null },
                                 { label: t('l2.details.invalid-reason'), value: tx?.invalid_reason },
                             ]}
