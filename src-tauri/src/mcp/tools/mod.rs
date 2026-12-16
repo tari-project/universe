@@ -156,6 +156,18 @@ impl TariMcpHandler {
         status: AuditStatus,
         duration_ms: Option<u64>,
     ) {
+        self.audit_tool_call_with_details(tool_name, tier, status, duration_ms, None)
+            .await;
+    }
+
+    async fn audit_tool_call_with_details(
+        &self,
+        tool_name: &str,
+        tier: &str,
+        status: AuditStatus,
+        duration_ms: Option<u64>,
+        details: Option<String>,
+    ) {
         let entry = AuditEntry {
             timestamp: std::time::SystemTime::now(),
             tool_name: tool_name.to_string(),
@@ -163,9 +175,30 @@ impl TariMcpHandler {
             status,
             duration_ms,
             client_info: None,
-            details: None,
+            details,
         };
         AuditLog::record(entry).await;
+    }
+
+    async fn ensure_tier_enabled(
+        &self,
+        tool_name: &str,
+        tier: &str,
+        tier_label: &str,
+    ) -> Result<(), String> {
+        if Self::is_tier_enabled(tier).await {
+            return Ok(());
+        }
+        let message = format!("{tier_label} tier is disabled");
+        self.audit_tool_call_with_details(
+            tool_name,
+            tier,
+            AuditStatus::Denied,
+            Some(0),
+            Some(message.clone()),
+        )
+        .await;
+        Err(message)
     }
 
     async fn is_tier_enabled(tier: &str) -> bool {
@@ -179,6 +212,24 @@ impl TariMcpHandler {
     }
 }
 
+fn classify_transaction_audit_status(
+    result: &Result<String, transaction::TransactionError>,
+) -> (AuditStatus, Option<String>) {
+    match result {
+        Ok(_) => (AuditStatus::Success, None),
+        Err(
+            err @ (transaction::TransactionError::Denied(_)
+            | transaction::TransactionError::Disabled(_)
+            | transaction::TransactionError::NoPinConfigured(_)
+            | transaction::TransactionError::PinCancelled(_)),
+        ) => (AuditStatus::Denied, Some(err.code().to_string())),
+        Err(err @ transaction::TransactionError::RateLimited(_)) => {
+            (AuditStatus::RateLimited, Some(err.code().to_string()))
+        }
+        Err(err) => (AuditStatus::Error, Some(err.code().to_string())),
+    }
+}
+
 #[tool_router]
 impl TariMcpHandler {
     // ==================== Mining Tools (Control tier) ====================
@@ -189,9 +240,8 @@ impl TariMcpHandler {
         description = "Get current mining status: CPU/GPU running state, mining mode, and enabled settings"
     )]
     async fn get_mining_status(&self) -> Result<String, String> {
-        if !Self::is_tier_enabled("control").await {
-            return Err("Control tier is disabled".to_string());
-        }
+        self.ensure_tier_enabled("get_mining_status", "control", "Control")
+            .await?;
         let start = Instant::now();
         self.audit_tool_call("get_mining_status", "control", AuditStatus::Started, None)
             .await;
@@ -217,9 +267,8 @@ impl TariMcpHandler {
         description = "Get the currently selected mining mode and its CPU/GPU usage percentages"
     )]
     async fn get_mining_mode(&self) -> Result<String, String> {
-        if !Self::is_tier_enabled("control").await {
-            return Err("Control tier is disabled".to_string());
-        }
+        self.ensure_tier_enabled("get_mining_mode", "control", "Control")
+            .await?;
         let start = Instant::now();
         self.audit_tool_call("get_mining_mode", "control", AuditStatus::Started, None)
             .await;
@@ -245,9 +294,8 @@ impl TariMcpHandler {
         description = "List all available mining modes (Eco, Turbo, Ludicrous, Custom) with their CPU/GPU usage settings"
     )]
     async fn list_mining_modes(&self) -> Result<String, String> {
-        if !Self::is_tier_enabled("control").await {
-            return Err("Control tier is disabled".to_string());
-        }
+        self.ensure_tier_enabled("list_mining_modes", "control", "Control")
+            .await?;
         let start = Instant::now();
         self.audit_tool_call("list_mining_modes", "control", AuditStatus::Started, None)
             .await;
@@ -276,9 +324,8 @@ impl TariMcpHandler {
         &self,
         Parameters(params): Parameters<StartStopMiningParams>,
     ) -> Result<String, String> {
-        if !Self::is_tier_enabled("control").await {
-            return Err("Control tier is disabled".to_string());
-        }
+        self.ensure_tier_enabled("start_mining", "control", "Control")
+            .await?;
         let start = Instant::now();
         info!(target: LOG_TARGET_APP_LOGIC, "MCP: start_mining called (cpu={:?}, gpu={:?})", params.cpu, params.gpu);
         self.audit_tool_call("start_mining", "control", AuditStatus::Started, None)
@@ -308,9 +355,8 @@ impl TariMcpHandler {
         &self,
         Parameters(params): Parameters<StartStopMiningParams>,
     ) -> Result<String, String> {
-        if !Self::is_tier_enabled("control").await {
-            return Err("Control tier is disabled".to_string());
-        }
+        self.ensure_tier_enabled("stop_mining", "control", "Control")
+            .await?;
         let start = Instant::now();
         info!(target: LOG_TARGET_APP_LOGIC, "MCP: stop_mining called (cpu={:?}, gpu={:?})", params.cpu, params.gpu);
         self.audit_tool_call("stop_mining", "control", AuditStatus::Started, None)
@@ -340,9 +386,8 @@ impl TariMcpHandler {
         &self,
         Parameters(params): Parameters<SetMiningModeParams>,
     ) -> Result<String, String> {
-        if !Self::is_tier_enabled("control").await {
-            return Err("Control tier is disabled".to_string());
-        }
+        self.ensure_tier_enabled("set_mining_mode", "control", "Control")
+            .await?;
         let start = Instant::now();
         info!(target: LOG_TARGET_APP_LOGIC, "MCP: set_mining_mode called (mode={})", params.mode);
         self.audit_tool_call("set_mining_mode", "control", AuditStatus::Started, None)
@@ -369,9 +414,8 @@ impl TariMcpHandler {
         description = "List GPU devices with vendor, name, availability, and current parameters (temperature, usage)"
     )]
     async fn get_gpu_devices(&self) -> Result<String, String> {
-        if !Self::is_tier_enabled("control").await {
-            return Err("Control tier is disabled".to_string());
-        }
+        self.ensure_tier_enabled("get_gpu_devices", "control", "Control")
+            .await?;
         let start = Instant::now();
         self.audit_tool_call("get_gpu_devices", "control", AuditStatus::Started, None)
             .await;
@@ -399,9 +443,8 @@ impl TariMcpHandler {
         description = "Get the wallet's Tari address in emoji, base58, and hex formats"
     )]
     async fn get_wallet_address(&self) -> Result<String, String> {
-        if !Self::is_tier_enabled("read").await {
-            return Err("Read tier is disabled".to_string());
-        }
+        self.ensure_tier_enabled("get_wallet_address", "read", "Read")
+            .await?;
         let start = Instant::now();
         self.audit_tool_call("get_wallet_address", "read", AuditStatus::Started, None)
             .await;
@@ -427,9 +470,8 @@ impl TariMcpHandler {
         description = "Get the wallet balance: total, available, locked (reserved for in-flight sends), unconfirmed (incoming, not yet confirmed) and immature (mined, not yet spendable) amounts"
     )]
     async fn get_wallet_balance(&self) -> Result<String, String> {
-        if !Self::is_tier_enabled("read").await {
-            return Err("Read tier is disabled".to_string());
-        }
+        self.ensure_tier_enabled("get_wallet_balance", "read", "Read")
+            .await?;
         let start = Instant::now();
         self.audit_tool_call("get_wallet_balance", "read", AuditStatus::Started, None)
             .await;
@@ -458,9 +500,8 @@ impl TariMcpHandler {
         &self,
         Parameters(params): Parameters<GetTransactionHistoryParams>,
     ) -> Result<String, String> {
-        if !Self::is_tier_enabled("read").await {
-            return Err("Read tier is disabled".to_string());
-        }
+        self.ensure_tier_enabled("get_transaction_history", "read", "Read")
+            .await?;
         let start = Instant::now();
         self.audit_tool_call(
             "get_transaction_history",
@@ -493,9 +534,8 @@ impl TariMcpHandler {
         description = "Get chain status: block height, block time, block reward, sync status, peer count"
     )]
     async fn get_chain_status(&self) -> Result<String, String> {
-        if !Self::is_tier_enabled("read").await {
-            return Err("Read tier is disabled".to_string());
-        }
+        self.ensure_tier_enabled("get_chain_status", "read", "Read")
+            .await?;
         let start = Instant::now();
         self.audit_tool_call("get_chain_status", "read", AuditStatus::Started, None)
             .await;
@@ -522,9 +562,8 @@ impl TariMcpHandler {
         description = "Get network info: network name, sync status, connection count"
     )]
     async fn get_network_info(&self) -> Result<String, String> {
-        if !Self::is_tier_enabled("read").await {
-            return Err("Read tier is disabled".to_string());
-        }
+        self.ensure_tier_enabled("get_network_info", "read", "Read")
+            .await?;
         let start = Instant::now();
         self.audit_tool_call("get_network_info", "read", AuditStatus::Started, None)
             .await;
@@ -553,9 +592,8 @@ impl TariMcpHandler {
         description = "List all scheduled mining events with their timing and state"
     )]
     async fn list_scheduled_events(&self) -> Result<String, String> {
-        if !Self::is_tier_enabled("control").await {
-            return Err("Control tier is disabled".to_string());
-        }
+        self.ensure_tier_enabled("list_scheduled_events", "control", "Control")
+            .await?;
         let start = Instant::now();
         self.audit_tool_call(
             "list_scheduled_events",
@@ -589,9 +627,8 @@ impl TariMcpHandler {
         &self,
         Parameters(params): Parameters<ScheduleMiningWindowParams>,
     ) -> Result<String, String> {
-        if !Self::is_tier_enabled("control").await {
-            return Err("Control tier is disabled".to_string());
-        }
+        self.ensure_tier_enabled("schedule_mining_window", "control", "Control")
+            .await?;
         let start = Instant::now();
         info!(target: LOG_TARGET_APP_LOGIC, "MCP: schedule_mining_window called (id={}, mode={}, start={}:{:02} {}, end={}:{:02} {})",
             params.event_id, params.mining_mode,
@@ -639,9 +676,8 @@ impl TariMcpHandler {
         &self,
         Parameters(params): Parameters<CancelScheduledEventParams>,
     ) -> Result<String, String> {
-        if !Self::is_tier_enabled("control").await {
-            return Err("Control tier is disabled".to_string());
-        }
+        self.ensure_tier_enabled("cancel_scheduled_event", "control", "Control")
+            .await?;
         let start = Instant::now();
         info!(target: LOG_TARGET_APP_LOGIC, "MCP: cancel_scheduled_event called (id={})", params.event_id);
         self.audit_tool_call(
@@ -678,9 +714,8 @@ impl TariMcpHandler {
         &self,
         Parameters(params): Parameters<SendTransactionParams>,
     ) -> Result<String, String> {
-        if !Self::is_tier_enabled("transaction").await {
-            return Err("Transaction tier is disabled".to_string());
-        }
+        self.ensure_tier_enabled("send_transaction", "transaction", "Transaction")
+            .await?;
         let start = Instant::now();
         info!(target: LOG_TARGET_APP_LOGIC, "MCP: send_transaction called");
         self.audit_tool_call(
@@ -704,18 +739,14 @@ impl TariMcpHandler {
             .await;
 
             // Record the outcome even if the client disconnected while the send ran.
-            let status = match &result {
-                Ok(_) => AuditStatus::Success,
-                Err(transaction::TransactionError::Denied(_)) => AuditStatus::Denied,
-                Err(transaction::TransactionError::RateLimited(_)) => AuditStatus::RateLimited,
-                Err(_) => AuditStatus::Error,
-            };
+            let (status, details) = classify_transaction_audit_status(&result);
             handler
-                .audit_tool_call(
+                .audit_tool_call_with_details(
                     "send_transaction",
                     "transaction",
                     status,
                     Some(u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX)),
+                    details,
                 )
                 .await;
             result
@@ -723,5 +754,146 @@ impl TariMcpHandler {
         .await
         .map_err(|err| err.to_string())?
         .map_err(|e| e.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::configs::config_mcp::ConfigMcpContent;
+    use crate::configs::config_wallet::ConfigWallet;
+    use crate::pin::PinLockerState;
+
+    fn test_handler() -> TariMcpHandler {
+        let (_tx, rx) = watch::channel(BaseNodeStatus::default());
+        TariMcpHandler::new(Arc::new(rx), CancellationToken::new())
+    }
+
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn disabled_tiers_record_denied_audit_entries() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let saved_audit = AuditLog::swap_for_test(temp.path().join("mcp_audit.jsonl")).await;
+
+        let prev = ConfigMcp::content().await;
+        let mut disabled = ConfigMcpContent::default();
+        disabled.set_read_tier_enabled(false);
+        disabled.set_control_tier_enabled(false);
+        disabled.set_transactions_enabled(false);
+        *ConfigMcp::current().write().await._get_content_mut() = disabled;
+
+        let handler = test_handler();
+        assert!(handler.get_chain_status().await.is_err());
+        assert!(handler.get_mining_status().await.is_err());
+        assert!(
+            handler
+                .send_transaction(Parameters(SendTransactionParams {
+                    destination: "addr".to_string(),
+                    amount: "1".to_string(),
+                    payment_id: None,
+                }))
+                .await
+                .is_err()
+        );
+
+        *ConfigMcp::current().write().await._get_content_mut() = prev;
+        let recent = AuditLog::get_recent(3).await;
+        AuditLog::restore_for_test(saved_audit).await;
+
+        assert_eq!(recent.len(), 3);
+        assert!(
+            recent
+                .iter()
+                .any(|e| e.tool_name == "get_chain_status" && e.status == AuditStatus::Denied),
+            "disabled read-tier call must record AuditStatus::Denied: {recent:?}"
+        );
+        assert!(
+            recent
+                .iter()
+                .any(|e| e.tool_name == "get_mining_status" && e.status == AuditStatus::Denied),
+            "disabled control-tier call must record AuditStatus::Denied: {recent:?}"
+        );
+        assert!(
+            recent
+                .iter()
+                .any(|e| e.tool_name == "send_transaction" && e.status == AuditStatus::Denied),
+            "disabled transaction-tier call must record AuditStatus::Denied: {recent:?}"
+        );
+    }
+
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn send_transaction_without_pin_records_denied_audit_status() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let saved_audit = AuditLog::swap_for_test(temp.path().join("mcp_audit.jsonl")).await;
+
+        let prev_mcp = ConfigMcp::content().await;
+        let prev_wallet = ConfigWallet::content().await;
+
+        let mut mcp_cfg = ConfigMcpContent::default();
+        mcp_cfg.set_transactions_enabled(true);
+        *ConfigMcp::current().write().await._get_content_mut() = mcp_cfg;
+
+        let mut pin_state = PinLockerState::default();
+        pin_state.set_pin_locked(false);
+        let mut wallet_cfg = prev_wallet.clone();
+        wallet_cfg.set_pin_locker_state(pin_state);
+        *ConfigWallet::current().write().await._get_content_mut() = wallet_cfg;
+
+        let handler = test_handler();
+        let res = handler
+            .send_transaction(Parameters(SendTransactionParams {
+                destination: "addr".to_string(),
+                amount: "1".to_string(),
+                payment_id: None,
+            }))
+            .await;
+
+        *ConfigMcp::current().write().await._get_content_mut() = prev_mcp;
+        *ConfigWallet::current().write().await._get_content_mut() = prev_wallet;
+        let latest = AuditLog::get_recent(1).await;
+        AuditLog::restore_for_test(saved_audit).await;
+
+        assert!(res.is_err());
+        assert_eq!(latest.len(), 1);
+        assert_eq!(latest[0].tool_name, "send_transaction");
+        assert_eq!(
+            latest[0].status,
+            AuditStatus::Denied,
+            "refusal due to missing PIN must record AuditStatus::Denied"
+        );
+        assert_eq!(latest[0].details.as_deref(), Some("no_pin"));
+    }
+
+    #[test]
+    fn classify_transaction_audit_status_maps_consent_and_policy_refusals_to_denied() {
+        use transaction::TransactionError;
+
+        assert_eq!(
+            classify_transaction_audit_status(&Ok("{}".to_string())),
+            (AuditStatus::Success, None)
+        );
+        assert_eq!(
+            classify_transaction_audit_status(&Err(TransactionError::PinCancelled(
+                "PIN entry cancelled".to_string()
+            ))),
+            (AuditStatus::Denied, Some("pin_cancelled".to_string()))
+        );
+        assert_eq!(
+            classify_transaction_audit_status(&Err(TransactionError::Disabled("off".to_string()))),
+            (AuditStatus::Denied, Some("disabled".to_string()))
+        );
+        assert_eq!(
+            classify_transaction_audit_status(&Err(TransactionError::RateLimited(
+                "slow down".to_string()
+            ))),
+            (AuditStatus::RateLimited, Some("rate_limited".to_string()))
+        );
+        assert_eq!(
+            classify_transaction_audit_status(&Err(TransactionError::InvalidAddress(
+                "bad".to_string()
+            ))),
+            (AuditStatus::Error, Some("invalid_address".to_string()))
+        );
     }
 }
