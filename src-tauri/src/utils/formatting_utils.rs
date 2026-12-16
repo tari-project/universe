@@ -20,39 +20,64 @@
 // WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE
 // USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-pub fn format_hashrate(hashrate: f64) -> String {
-    if hashrate < 1000.0 {
-        format!("{hashrate:.2} H/s")
-    } else if hashrate < 1_000_000.0 {
-        format!("{:.2} kH/s", hashrate / 1000.0)
-    } else if hashrate < 1_000_000_000.0 {
-        format!("{:.2} MH/s", hashrate / 1_000_000.0)
-    } else if hashrate < 1_000_000_000_000.0 {
-        format!("{:.2} GH/s", hashrate / 1_000_000_000.0)
-    } else if hashrate < 1_000_000_000_000_000.0 {
-        format!("{:.2} TH/s", hashrate / 1_000_000_000_000.0)
-    } else {
-        format!("{:.2} PH/s", hashrate / 1_000_000_000_000_000.0)
+const HASHRATE_UNITS: [&str; 6] = ["H/s", "kH/s", "MH/s", "GH/s", "TH/s", "PH/s"];
+const CURRENCY_SUFFIXES: [&str; 6] = ["", "k", "m", "b", "t", "q"];
+
+fn scale_to_unit_tier(mut value: f64, max_tier: usize) -> (f64, usize) {
+    let mut tier = 0;
+    while tier < max_tier && (value * 100.0).round() >= 100_000.0 {
+        value /= 1000.0;
+        tier += 1;
     }
+    (value, tier)
+}
+
+pub fn format_hashrate(hashrate: f64) -> String {
+    if !hashrate.is_finite() || hashrate <= 0.0 {
+        return "0.00 H/s".to_string();
+    }
+    let (scaled, tier) = scale_to_unit_tier(hashrate, HASHRATE_UNITS.len() - 1);
+    format!("{scaled:.2} {}", HASHRATE_UNITS[tier])
 }
 
 pub fn format_currency(balance: f64, currency: &str) -> String {
-    if balance < 0.0 {
-        // Handle negative balances
-        return format!("-{}", format_currency(-balance, currency));
+    if !balance.is_finite() {
+        return format!("0.00 {currency}");
+    }
+    let abs_balance = balance.abs();
+    if (abs_balance * 100.0).round() == 0.0 {
+        return format!("0.00 {currency}");
+    }
+    let sign = if balance.is_sign_negative() { "-" } else { "" };
+    let (scaled, tier) = scale_to_unit_tier(abs_balance, CURRENCY_SUFFIXES.len() - 1);
+    format!("{sign}{scaled:.2}{} {currency}", CURRENCY_SUFFIXES[tier])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{format_currency, format_hashrate};
+
+    #[test]
+    fn format_hashrate_promotes_boundary_values_and_sanitizes_invalid_floats() {
+        assert_eq!(format_hashrate(0.0), "0.00 H/s");
+        assert_eq!(format_hashrate(999.994), "999.99 H/s");
+        assert_eq!(format_hashrate(999.996), "1.00 kH/s");
+        assert_eq!(format_hashrate(999_996.0), "1.00 MH/s");
+        assert_eq!(format_hashrate(-12.5), "0.00 H/s");
+        assert_eq!(format_hashrate(f64::NAN), "0.00 H/s");
+        assert_eq!(format_hashrate(f64::INFINITY), "0.00 H/s");
     }
 
-    if balance < 1000.0 {
-        format!("{balance:.2} {currency}")
-    } else if balance < 1_000_000.0 {
-        format!("{:.2}k {}", balance / 1000.0, currency)
-    } else if balance < 1_000_000_000.0 {
-        format!("{:.2}m {}", balance / 1_000_000.0, currency)
-    } else if balance < 1_000_000_000_000.0 {
-        format!("{:.2}b {}", balance / 1_000_000_000.0, currency)
-    } else if balance < 1_000_000_000_000_000.0 {
-        format!("{:.2}t {}", balance / 1_000_000_000_000.0, currency)
-    } else {
-        format!("{:.2}q {}", balance / 1_000_000_000_000_000.0, currency)
+    #[test]
+    fn format_currency_promotes_boundary_values_and_avoids_negative_zero_or_nan() {
+        assert_eq!(format_currency(0.0, "XTM"), "0.00 XTM");
+        assert_eq!(format_currency(-0.001, "XTM"), "0.00 XTM");
+        assert_eq!(format_currency(999.994, "XTM"), "999.99 XTM");
+        assert_eq!(format_currency(999.996, "XTM"), "1.00k XTM");
+        assert_eq!(format_currency(-999.996, "XTM"), "-1.00k XTM");
+        assert_eq!(format_currency(999_996.0, "XTM"), "1.00m XTM");
+        assert_eq!(format_currency(f64::NAN, "XTM"), "0.00 XTM");
+        assert_eq!(format_currency(f64::INFINITY, "XTM"), "0.00 XTM");
+        assert_eq!(format_currency(f64::NEG_INFINITY, "XTM"), "0.00 XTM");
     }
 }

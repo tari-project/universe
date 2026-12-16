@@ -23,25 +23,96 @@
 use anyhow::anyhow;
 use futures::StreamExt;
 use log::{debug, info, warn};
-use std::path::PathBuf;
+use std::io::SeekFrom;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tokio::fs::create_dir_all;
 use tokio::sync::watch;
-use tokio::{fs::File, io::AsyncWriteExt};
+use tokio::{
+    fs::File,
+    io::{AsyncSeekExt, AsyncWriteExt},
+};
 
 use crate::LOG_TARGET_APP_LOGIC;
 use crate::binaries::binaries_resolver::BinaryDownloadError;
+use crate::requests::cache::cloudflare::CloudFlareCache;
 use crate::requests::utils::{
     create_exponential_timeout, create_user_agent, get_content_size_from_file,
-};
-use crate::requests::{
-    cache::cloudflare::CloudFlareCache, utils::get_content_length_from_head_response,
+    parse_content_length_from_response, parse_total_length_from_get_response,
 };
 use crate::utils::network_status::NetworkStatus;
 
 use super::http_client::classify_status_error;
 
 const MAX_RETRIES: u32 = 5;
+
+fn decode_percent_segment(segment: &str) -> Result<String, anyhow::Error> {
+    let bytes = segment.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut idx = 0;
+    while idx < bytes.len() {
+        if bytes[idx] == b'%' {
+            if idx + 2 >= bytes.len() {
+                return Err(anyhow!("Malformed percent-encoding in download URL"));
+            }
+            let hex_pair = std::str::from_utf8(&bytes[idx + 1..=idx + 2])
+                .map_err(|_| anyhow!("Invalid percent-encoding in download URL"))?;
+            let decoded = u8::from_str_radix(hex_pair, 16)
+                .map_err(|_| anyhow!("Invalid percent-encoding in download URL"))?;
+            out.push(decoded);
+            idx += 3;
+        } else {
+            out.push(bytes[idx]);
+            idx += 1;
+        }
+    }
+    String::from_utf8(out).map_err(|_| anyhow!("Non-UTF-8 path segment in download URL"))
+}
+
+fn extract_download_file_name(url: &str) -> Result<String, anyhow::Error> {
+    let without_query = url.split(['?', '#']).next().unwrap_or("");
+    let raw_path = match without_query.split_once("://") {
+        Some((_, after_scheme)) => match after_scheme.split_once('/') {
+            Some((_, path)) => path,
+            None => "",
+        },
+        None => without_query,
+    };
+
+    for segment in raw_path.split('/') {
+        if segment.is_empty() {
+            continue;
+        }
+        let decoded = decode_percent_segment(segment)?;
+        if segment == "."
+            || segment == ".."
+            || decoded == "."
+            || decoded == ".."
+            || decoded.contains(['/', '\\', '\0'])
+            || decoded.chars().any(char::is_control)
+        {
+            return Err(anyhow!("Invalid path segment in download URL: {url}"));
+        }
+    }
+
+    let last_segment = raw_path.rsplit('/').next().unwrap_or("");
+    if last_segment.is_empty() {
+        return Ok("downloaded_file".to_string());
+    }
+    decode_percent_segment(last_segment)
+}
+
+fn ensure_not_symlink(path: &Path) -> Result<(), anyhow::Error> {
+    if let Ok(meta) = std::fs::symlink_metadata(path)
+        && meta.file_type().is_symlink()
+    {
+        return Err(anyhow!(
+            "Refusing to write download through symlink: {}",
+            path.display()
+        ));
+    }
+    Ok(())
+}
 
 struct FileClientConfig {
     progress_status_sender: Option<watch::Sender<f64>>,
@@ -93,19 +164,16 @@ impl FileClientBuilder {
                 return Err(anyhow!("Exclusive installer downloads cannot resume"));
             }
         }
-        if destination.exists() && !destination.is_dir() {
+        if let Ok(meta) = std::fs::symlink_metadata(&destination)
+            && (meta.file_type().is_symlink() || !meta.is_dir())
+        {
             return Err(anyhow!(
                 "Destination path already exists and is not a directory: {}",
                 destination.display()
             ));
         }
 
-        let file_name = url
-            .clone()
-            .split('/')
-            .next_back()
-            .map(|s| s.to_string())
-            .unwrap_or_else(|| "downloaded_file".to_string());
+        let file_name = extract_download_file_name(&url)?;
 
         Ok(HttpFileClient {
             url,
@@ -190,13 +258,14 @@ impl HttpFileClient {
 
     pub async fn handle_default_flow(&self) -> Result<(), anyhow::Error> {
         let head_response = self.send_head_request().await?;
-        let expected_size = get_content_length_from_head_response(&head_response);
+        let expected_size = parse_content_length_from_response(&head_response);
 
         let destination = &self.destination;
         let destination_file = destination.join(&self.file_name);
+        ensure_not_symlink(&destination_file)?;
 
         if !self.config.exclusive_create && destination_file.exists() {
-            std::fs::remove_file(destination_file.clone())
+            std::fs::remove_file(&destination_file)
                 .map_err(|e| Self::classify_fs_error("Failed to remove file", &e))?;
         }
 
@@ -216,25 +285,27 @@ impl HttpFileClient {
                 .write(true)
                 .create(true)
                 .truncate(true)
-                .open(destination_file)
+                .open(&destination_file)
                 .await
                 .map_err(|e| Self::classify_fs_error("Failed to create file", &e))?
         };
 
-        self.download_file(expected_size, &mut file, false).await?;
+        let resolved_expected = self
+            .download_file_inner(expected_size, &mut file, false)
+            .await?;
 
         file.flush().await?;
         file.sync_all().await?;
 
         let file_size = get_content_size_from_file(&file)
             .await
-            .map_err(|e| anyhow::anyhow!("Failed to get file size: {}", e))?;
+            .map_err(|e| anyhow::anyhow!("Failed to get file size: {e}"))?;
 
-        if file_size != expected_size {
+        if let Some(expected) = resolved_expected
+            && file_size != expected
+        {
             return Err(anyhow::anyhow!(
-                "File size mismatch: expected {}, got {}",
-                expected_size,
-                file_size
+                "File size mismatch: expected {expected}, got {file_size}"
             ));
         }
         info!(target: LOG_TARGET_APP_LOGIC, "File downloaded successfully to {}", destination.display());
@@ -244,9 +315,10 @@ impl HttpFileClient {
     #[allow(clippy::too_many_lines)]
     pub async fn handle_resume_flow(&self) -> Result<(), anyhow::Error> {
         let head_response = self.send_head_request().await?;
-        let expected_size = get_content_length_from_head_response(&head_response);
+        let mut expected_size = parse_content_length_from_response(&head_response);
         let destination = &self.destination;
         let destination_file = destination.join(&self.file_name);
+        ensure_not_symlink(&destination_file)?;
 
         info!(target: LOG_TARGET_APP_LOGIC, "Destination directory: {}", destination.display());
         info!(target: LOG_TARGET_APP_LOGIC, "Destination file: {}", destination_file.display());
@@ -257,34 +329,25 @@ impl HttpFileClient {
                 .map_err(|e| Self::classify_fs_error("Failed to create directory", &e))?;
         }
 
-        if !destination_file.exists() {
-            info!(target: LOG_TARGET_APP_LOGIC, "File does not exist, creating new file at {}", destination_file.display());
-            File::create(&destination_file)
-                .await
-                .map_err(|e| Self::classify_fs_error("Failed to create file", &e))?;
-        }
-
-        let file_size = get_content_size_from_file(
-            &File::options().append(true).open(&destination_file).await?,
-        )
-        .await?;
-
-        if file_size > expected_size {
-            warn!(target: LOG_TARGET_APP_LOGIC, "File is probably corrupted, expected size: {expected_size}, but got: {file_size}");
-            info!(target: LOG_TARGET_APP_LOGIC, "Removing corrupted file: {}", destination_file.display());
-            std::fs::remove_file(&destination_file)
-                .map_err(|e| Self::classify_fs_error("Failed to remove corrupted file", &e))?;
-            info!(target: LOG_TARGET_APP_LOGIC, "Creating new file at {}", destination_file.display());
-            File::create(&destination_file)
-                .await
-                .map_err(|e| Self::classify_fs_error("Failed to create file", &e))?;
-        }
-
         let mut file = File::options()
-            .append(true)
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
             .open(&destination_file)
             .await
             .map_err(|e| Self::classify_fs_error("Failed to open file", &e))?;
+
+        let initial_size = get_content_size_from_file(&file).await?;
+        if let Some(expected) = expected_size
+            && initial_size > expected
+        {
+            warn!(target: LOG_TARGET_APP_LOGIC, "File is probably corrupted, expected size: {expected}, but got: {initial_size}");
+            file.set_len(0)
+                .await
+                .map_err(|e| Self::classify_fs_error("Failed to truncate corrupted file", &e))?;
+            file.seek(SeekFrom::Start(0)).await?;
+        }
 
         let mut internet_connection_check_attempt_count = 0;
         let mut file_download_attempt_count = 0;
@@ -296,13 +359,18 @@ impl HttpFileClient {
         loop {
             file_download_attempt_count += 1;
             let file_size = get_content_size_from_file(&file).await?;
-            info!(target: LOG_TARGET_APP_LOGIC, "Expected file size: {expected_size} vs Current file size: {file_size}");
-            // Check if file is already complete
-            if file_size.eq(&expected_size) {
-                info!(target: LOG_TARGET_APP_LOGIC, "File downloaded to {}, size: {}", destination_file.display(), file_size);
-                break;
+            info!(target: LOG_TARGET_APP_LOGIC, "Expected file size: {expected_size:?} vs Current file size: {file_size}");
+            if let Some(expected) = expected_size {
+                if file_size == expected {
+                    info!(target: LOG_TARGET_APP_LOGIC, "File downloaded to {}, size: {file_size}", destination_file.display());
+                    break;
+                }
+                if file_size > expected {
+                    file.set_len(0).await?;
+                    file.seek(SeekFrom::Start(0)).await?;
+                }
             }
-            if file_size.ne(&last_registered_file_size) {
+            if file_size != last_registered_file_size {
                 last_registered_file_size = file_size;
                 file_download_attempt_count = 0;
             }
@@ -318,14 +386,38 @@ impl HttpFileClient {
                 });
             }
 
-            if file_size.eq(&0) {
+            if file_size == 0 {
                 info!(target: LOG_TARGET_APP_LOGIC, "File is empty, starting download from the beginning.");
             } else {
-                info!(target: LOG_TARGET_APP_LOGIC, "Resuming download from {} to {}, current size: {}", self.url, destination_file.display(), file_size);
+                info!(target: LOG_TARGET_APP_LOGIC, "Resuming download from {} to {}, current size: {file_size}", self.url, destination_file.display());
             }
 
-            match self.download_file(expected_size, &mut file, true).await {
-                Ok(_) => {
+            match self
+                .download_file_inner(expected_size, &mut file, true)
+                .await
+            {
+                Ok(resolved_expected) => {
+                    if expected_size.is_none() {
+                        expected_size = resolved_expected;
+                    }
+                    file.flush().await?;
+                    file.sync_all().await?;
+                    let final_size = get_content_size_from_file(&file).await?;
+                    if let Some(expected) = expected_size
+                        && final_size != expected
+                    {
+                        if final_size > expected {
+                            file.set_len(0).await?;
+                            file.seek(SeekFrom::Start(0)).await?;
+                        }
+                        last_error = Some(
+                            BinaryDownloadError::NetworkError(format!(
+                                "Incomplete download: expected {expected} bytes, got {final_size}"
+                            ))
+                            .into(),
+                        );
+                        continue;
+                    }
                     info!(target: LOG_TARGET_APP_LOGIC, "Downloaded successfully");
                     break;
                 }
@@ -363,43 +455,88 @@ impl HttpFileClient {
                 }
             }
         }
+        file.flush().await?;
+        file.sync_all().await?;
         Ok(())
     }
 
+    #[allow(dead_code)]
     pub async fn download_file(
         &self,
         expected_size: u64,
         file: &mut File,
         resume: bool,
     ) -> Result<(), anyhow::Error> {
+        self.download_file_inner(Some(expected_size), file, resume)
+            .await
+            .map(|_| ())
+    }
+
+    async fn download_file_inner(
+        &self,
+        expected_size: Option<u64>,
+        file: &mut File,
+        resume: bool,
+    ) -> Result<Option<u64>, anyhow::Error> {
         let client = self.request_client(false)?;
         let mut request = client
             .get(&self.url)
             .header(reqwest::header::ACCEPT, "application/octet-stream");
 
-        if resume {
-            let current_size = file.metadata().await?.len();
-
-            // If file is already complete, no need to download
-            if current_size >= expected_size {
+        let current_size = if resume {
+            let size = file.metadata().await?.len();
+            if let Some(expected) = expected_size
+                && size >= expected
+            {
                 info!(target: LOG_TARGET_APP_LOGIC, "File already complete, skipping download");
-                return Ok(());
+                return Ok(expected_size);
             }
-
-            // Only add range header if we have partial content
-            if current_size > 0 {
-                request = request.header(reqwest::header::RANGE, format!("bytes={current_size}-"));
+            if size > 0 {
+                request = request.header(reqwest::header::RANGE, format!("bytes={size}-"));
             }
-        }
+            size
+        } else {
+            0
+        };
 
         let response = request.send().await.map_err(|e| {
-            BinaryDownloadError::NetworkError(format!("GET request failed with error: {}", e))
+            BinaryDownloadError::NetworkError(format!("GET request failed with error: {e}"))
         })?;
         let response_status = response.status();
+
+        if resume
+            && current_size > 0
+            && response_status == reqwest::StatusCode::RANGE_NOT_SATISFIABLE
+        {
+            file.set_len(0).await?;
+            file.seek(SeekFrom::Start(0)).await?;
+            return Err(BinaryDownloadError::NetworkError(
+                "Server rejected byte range; reset partial file".to_string(),
+            )
+            .into());
+        }
 
         if !response_status.is_success() {
             return Err(classify_status_error("GET", response_status));
         }
+
+        if resume && current_size > 0 {
+            if response_status == reqwest::StatusCode::PARTIAL_CONTENT {
+                file.seek(SeekFrom::End(0)).await?;
+            } else {
+                info!(
+                    target: LOG_TARGET_APP_LOGIC,
+                    "Server returned {response_status} instead of 206 Partial Content; restarting download from byte 0"
+                );
+                file.set_len(0).await?;
+                file.seek(SeekFrom::Start(0)).await?;
+            }
+        } else {
+            file.seek(SeekFrom::Start(0)).await?;
+        }
+
+        let resolved_expected =
+            expected_size.or_else(|| parse_total_length_from_get_response(&response));
 
         let mut stream = response.bytes_stream();
         while let Some(chunk) = stream.next().await {
@@ -409,21 +546,21 @@ impl HttpFileClient {
                         warn!(target: LOG_TARGET_APP_LOGIC, "Failed to write chunk to file: {e}");
                         return Err(Self::classify_fs_error("Failed to write chunk to file", &e));
                     }
-                    self.update_progress(file, expected_size).await?;
+                    self.update_progress(file, resolved_expected.unwrap_or(0))
+                        .await?;
                 }
                 Err(e) => {
                     // A stream error mid-transfer is a dropped/reset connection.
                     warn!(target: LOG_TARGET_APP_LOGIC, "Error reading chunk: {e}");
                     return Err(BinaryDownloadError::NetworkError(format!(
-                        "Error reading chunk: {}",
-                        e
+                        "Error reading chunk: {e}"
                     ))
                     .into());
                 }
             }
         }
 
-        Ok(())
+        Ok(resolved_expected)
     }
 
     async fn update_progress(&self, file: &File, expected_size: u64) -> Result<(), anyhow::Error> {
@@ -452,5 +589,223 @@ impl HttpFileClient {
             }
             _ => anyhow::anyhow!("{context}: {e}"),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::HttpFileClient;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    async fn read_http_headers(stream: &mut tokio::net::TcpStream) -> String {
+        let mut buf = Vec::with_capacity(1024);
+        let mut chunk = [0u8; 256];
+        while !buf.windows(4).any(|w| w == b"\r\n\r\n") && buf.len() < 8192 {
+            let n = stream.read(&mut chunk).await.expect("read request");
+            if n == 0 {
+                break;
+            }
+            buf.extend_from_slice(&chunk[..n]);
+        }
+        String::from_utf8_lossy(&buf).into_owned()
+    }
+
+    #[tokio::test]
+    async fn resume_with_200_ok_full_body_overwrites_partial_file_instead_of_appending() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("local addr");
+        let payload = b"0123456789ABCDEF";
+
+        let server = tokio::spawn(async move {
+            for _ in 0..2 {
+                let (mut stream, _) = listener.accept().await.expect("accept");
+                let req = read_http_headers(&mut stream).await;
+                if req.starts_with("HEAD ") {
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        payload.len()
+                    );
+                    stream.write_all(resp.as_bytes()).await.expect("write head");
+                } else {
+                    assert!(
+                        req.to_ascii_lowercase().contains("range: bytes=5-"),
+                        "expected Range header in resume GET, got: {req}"
+                    );
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        payload.len()
+                    );
+                    stream.write_all(resp.as_bytes()).await.expect("write get");
+                    stream.write_all(payload).await.expect("write payload");
+                }
+            }
+        });
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let partial = dir.path().join("asset.bin");
+        std::fs::write(&partial, b"01234").expect("seed partial file");
+
+        let url = format!("http://{addr}/asset.bin");
+        let downloaded = HttpFileClient::builder()
+            .with_download_resume()
+            .build(url, dir.path().to_path_buf())
+            .expect("build client")
+            .download()
+            .await
+            .expect("resume download succeeds");
+
+        server.await.expect("server task");
+        assert_eq!(std::fs::read(downloaded).expect("read result"), payload);
+    }
+
+    #[tokio::test]
+    async fn resume_with_206_partial_content_appends_remaining_bytes() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("local addr");
+        let payload = b"0123456789ABCDEF";
+
+        let server = tokio::spawn(async move {
+            for _ in 0..2 {
+                let (mut stream, _) = listener.accept().await.expect("accept");
+                let req = read_http_headers(&mut stream).await;
+                if req.starts_with("HEAD ") {
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        payload.len()
+                    );
+                    stream.write_all(resp.as_bytes()).await.expect("write head");
+                } else {
+                    assert!(
+                        req.to_ascii_lowercase().contains("range: bytes=5-"),
+                        "expected Range header in resume GET, got: {req}"
+                    );
+                    let tail = &payload[5..];
+                    let resp = format!(
+                        "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 5-{}/{}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        payload.len() - 1,
+                        payload.len(),
+                        tail.len()
+                    );
+                    stream.write_all(resp.as_bytes()).await.expect("write 206");
+                    stream.write_all(tail).await.expect("write tail");
+                }
+            }
+        });
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let partial = dir.path().join("asset.bin");
+        std::fs::write(&partial, &payload[..5]).expect("seed partial file");
+
+        let url = format!("http://{addr}/asset.bin");
+        let downloaded = HttpFileClient::builder()
+            .with_download_resume()
+            .build(url, dir.path().to_path_buf())
+            .expect("build client")
+            .download()
+            .await
+            .expect("206 resume download succeeds");
+
+        server.await.expect("server task");
+        assert_eq!(std::fs::read(downloaded).expect("read result"), payload);
+    }
+
+    #[tokio::test]
+    async fn default_and_resume_flows_succeed_when_head_omits_content_length() {
+        let payload = b"sidecar-sha256-content";
+        for use_resume in [false, true] {
+            let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+            let addr = listener.local_addr().expect("local addr");
+
+            let server = tokio::spawn(async move {
+                for _ in 0..2 {
+                    let (mut stream, _) = listener.accept().await.expect("accept");
+                    let req = read_http_headers(&mut stream).await;
+                    if req.starts_with("HEAD ") {
+                        stream
+                            .write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n")
+                            .await
+                            .expect("write chunked head");
+                    } else {
+                        let resp = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            payload.len()
+                        );
+                        stream.write_all(resp.as_bytes()).await.expect("write get");
+                        stream.write_all(payload).await.expect("write payload");
+                    }
+                }
+            });
+
+            let dir = tempfile::tempdir().expect("tempdir");
+            let url = format!("http://{addr}/sidecar.sha256");
+            let mut builder = HttpFileClient::builder();
+            if use_resume {
+                builder = builder.with_download_resume();
+            }
+            let downloaded = builder
+                .build(url, dir.path().to_path_buf())
+                .expect("build client")
+                .download()
+                .await
+                .unwrap_or_else(|e| panic!("download failed (resume={use_resume}): {e}"));
+
+            server.await.expect("server task");
+            assert_eq!(
+                std::fs::read(&downloaded).expect("read downloaded file"),
+                payload,
+                "mismatch for resume={use_resume}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn builder_strips_query_and_fragment_and_rejects_traversal_segments() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        for bad_url in [
+            "https://cdn.example.com/..",
+            "https://cdn.example.com/.",
+            "https://cdn.example.com/releases/..%2fsecret",
+        ] {
+            assert!(
+                HttpFileClient::builder()
+                    .build(bad_url.to_string(), dir.path().to_path_buf())
+                    .is_err(),
+                "expected traversal URL {bad_url} to be rejected"
+            );
+        }
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("local addr");
+        let server = tokio::spawn(async move {
+            for _ in 0..2 {
+                let (mut stream, _) = listener.accept().await.expect("accept");
+                let req = read_http_headers(&mut stream).await;
+                if req.starts_with("HEAD ") {
+                    stream
+                        .write_all(
+                            b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\n",
+                        )
+                        .await
+                        .expect("head");
+                } else {
+                    stream
+                        .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\ndata")
+                        .await
+                        .expect("get");
+                }
+            }
+        });
+
+        let signed_url = format!("http://{addr}/releases/miner.zip?X-Amz-Expires=60#section");
+        let path = HttpFileClient::builder()
+            .build(signed_url, dir.path().to_path_buf())
+            .expect("build signed url client")
+            .download()
+            .await
+            .expect("download signed url");
+        server.await.expect("server");
+        assert_eq!(path, dir.path().join("miner.zip"));
+        assert_eq!(std::fs::read(&path).expect("read"), b"data");
     }
 }

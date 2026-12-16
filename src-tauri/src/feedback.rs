@@ -173,7 +173,23 @@ impl SupportDiagnostics {
 
     /// File name of the archive built for this user.
     fn archive_file_name(&self) -> String {
-        format!("logs_config_{}.zip", self.anon_id)
+        let sanitized: String = self
+            .anon_id
+            .chars()
+            .map(|ch| {
+                if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' {
+                    ch
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let safe_id = if sanitized.trim_matches('_').is_empty() {
+            "unknown"
+        } else {
+            sanitized.as_str()
+        };
+        format!("logs_config_{safe_id}.zip")
     }
 }
 
@@ -191,6 +207,14 @@ pub fn create_support_archive(
 ) -> Result<(PathBuf, String)> {
     let zip_filename = diagnostics.archive_file_name();
     let archive_file = logs_dir.join(&zip_filename);
+    if let Ok(meta) = std::fs::symlink_metadata(&archive_file)
+        && (meta.file_type().is_symlink() || !meta.is_file())
+    {
+        return Err(anyhow!(
+            "Refusing to overwrite symlink or non-regular support archive target: {}",
+            archive_file.display()
+        ));
+    }
     let diagnostics_json = serde_json::to_string_pretty(diagnostics)?;
 
     // Only log files. `.zip` is deliberately not matched: a bundle left behind
