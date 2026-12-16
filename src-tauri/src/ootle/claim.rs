@@ -321,19 +321,50 @@ pub fn save_proof_copy(
 ) -> Result<(), anyhow::Error> {
     let source = proof_path(dir, proof_file)?;
     read_proof(&source).map_err(|e| anyhow!("Burn proof is not ready or is invalid: {e}"))?;
+    let canonical_dir = std::fs::canonicalize(dir)?;
     let source = std::fs::canonicalize(source)?;
+    if !source.starts_with(&canonical_dir) {
+        bail!("Invalid burn proof file name");
+    }
+    if destination
+        .as_os_str()
+        .to_string_lossy()
+        .ends_with(['/', '\\'])
+    {
+        bail!("Invalid backup location");
+    }
+    let file_name = destination
+        .file_name()
+        .ok_or_else(|| anyhow!("Invalid backup location"))?;
     let parent = std::fs::canonicalize(
         destination
             .parent()
             .ok_or_else(|| anyhow!("Invalid backup location"))?,
     )?;
-    if parent.starts_with(std::fs::canonicalize(dir)?) {
+    let target = parent.join(file_name);
+    if target.starts_with(&canonical_dir) {
         bail!("Choose a location outside the app's burn proof folder");
     }
-    if destination.exists() && std::fs::canonicalize(destination)? == source {
-        bail!("Choose a different location for the backup");
+    match std::fs::symlink_metadata(&target) {
+        Ok(metadata) if metadata.file_type().is_symlink() => {
+            bail!("Backup destination must not be a symlink");
+        }
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.into()),
     }
-    std::fs::copy(source, destination)?;
+    let mut reader = std::fs::File::open(&source)?;
+    let mut writer = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&target)?;
+    if let Err(e) =
+        std::io::copy(&mut reader, &mut writer).and_then(|_| std::io::Write::flush(&mut writer))
+    {
+        drop(writer);
+        std::fs::remove_file(&target).ok();
+        return Err(e.into());
+    }
     Ok(())
 }
 
@@ -952,6 +983,96 @@ mod tests {
             PROOF
         );
         assert!(save_proof_copy(dir.path(), &proof_file, &dir.path().join(&proof_file)).is_err());
+    }
+
+    #[test]
+    fn proof_backup_refuses_to_overwrite_an_existing_destination_file() {
+        let dir = tempfile::tempdir().expect("dir");
+        let backup_dir = tempfile::tempdir().expect("backup dir");
+        let proof_file = format!("{CLAIM_KEY}-{COMMITMENT}.json");
+        write(dir.path(), &proof_file, PROOF);
+
+        let destination = backup_dir.path().join("existing.json");
+        std::fs::write(&destination, "existing user data").expect("seed destination");
+
+        assert!(
+            save_proof_copy(dir.path(), &proof_file, &destination).is_err(),
+            "existing destination file must not be overwritten"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&destination).expect("read destination"),
+            "existing user data"
+        );
+        assert!(save_proof_copy(dir.path(), &proof_file, backup_dir.path()).is_err());
+        assert!(
+            save_proof_copy(
+                dir.path(),
+                &proof_file,
+                &backup_dir.path().join("nested").join("..")
+            )
+            .is_err()
+        );
+        let trailing_sep = format!(
+            "{}{}",
+            backup_dir.path().join("trailing.json").display(),
+            std::path::MAIN_SEPARATOR
+        );
+        assert!(save_proof_copy(dir.path(), &proof_file, Path::new(&trailing_sep)).is_err());
+    }
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn proof_backup_refuses_symlinks_at_the_destination() {
+        fn symlink_file(original: &Path, link: &Path) {
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(original, link).expect("symlink");
+            #[cfg(windows)]
+            std::os::windows::fs::symlink_file(original, link).expect("symlink");
+        }
+
+        fn symlink_dir(original: &Path, link: &Path) {
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(original, link).expect("symlink dir");
+            #[cfg(windows)]
+            std::os::windows::fs::symlink_dir(original, link).expect("symlink dir");
+        }
+
+        let dir = tempfile::tempdir().expect("dir");
+        let backup_dir = tempfile::tempdir().expect("backup dir");
+        let proof_file = format!("{CLAIM_KEY}-{COMMITMENT}.json");
+        write(dir.path(), &proof_file, PROOF);
+
+        let existing_target = backup_dir.path().join("target.txt");
+        std::fs::write(&existing_target, "keep intact").expect("seed target");
+        let link_to_existing = backup_dir.path().join("link_existing.json");
+        symlink_file(&existing_target, &link_to_existing);
+
+        assert!(
+            save_proof_copy(dir.path(), &proof_file, &link_to_existing).is_err(),
+            "symlink to an existing file must be rejected"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&existing_target).expect("read target"),
+            "keep intact"
+        );
+
+        let dangling_target = backup_dir.path().join("created_via_dangling_link.json");
+        let dangling_link = backup_dir.path().join("dangling.json");
+        symlink_file(&dangling_target, &dangling_link);
+
+        assert!(
+            save_proof_copy(dir.path(), &proof_file, &dangling_link).is_err(),
+            "dangling symlink must be rejected without creating target"
+        );
+        assert!(!dangling_target.exists());
+
+        let proofs_dir_link = backup_dir.path().join("proofs_alias");
+        symlink_dir(dir.path(), &proofs_dir_link);
+        assert!(
+            save_proof_copy(dir.path(), &proof_file, &proofs_dir_link.join("copy.json")).is_err(),
+            "symlinked parent inside burn proof folder must be rejected"
+        );
+        assert!(!dir.path().join("copy.json").exists());
     }
 
     #[test]
