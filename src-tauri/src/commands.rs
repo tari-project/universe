@@ -869,6 +869,9 @@ pub async fn reset_settings(
         return Err("Could not get app directories".to_string());
     }
     if reset_wallet {
+        // Move any legacy `<minotari-wallet>/<network>/burn_proofs` proofs out before
+        // removing the active network's minotari wallet directory.
+        let _unused = MinotariWalletManager::burn_proofs_dir();
         // Re-checked with the wallet stopped and the gate still held, right before deletion.
         MinotariWalletManager::ensure_no_pending_burns().map_err(|e| e.to_string())?;
         debug!(target: LOG_TARGET_APP_LOGIC, "[reset_settings] Clearing all wallets");
@@ -889,19 +892,29 @@ pub async fn reset_settings(
     app_handle.restart()
 }
 
+const WALLET_DATA_DIRS: [&str; 3] = ["minotari-wallet", "ootle-wallet", "burn_proofs"];
+
 fn reset_data_dir(dir_path: &Path, reset_wallet: bool, network: &str) -> Result<(), String> {
-    let mut folder_block_list = vec!["EBWebView", "app_configs"];
-    if !reset_wallet {
-        folder_block_list.extend(["minotari-wallet", "ootle-wallet"]);
-    }
+    let folder_block_list = ["EBWebView", "app_configs"];
     if dir_path.exists() {
         for entry in read_dir(dir_path).map_err(|e| e.to_string())? {
             let entry = entry.map_err(|e| e.to_string())?;
             let path = entry.path();
-            if path.is_dir() {
-                if let Some(file_name) = path.file_name().and_then(|name| name.to_str())
+            let file_type = entry.file_type().map_err(|e| e.to_string())?;
+            if file_type.is_dir() {
+                let file_name = path.file_name().and_then(|name| name.to_str());
+                if let Some(file_name) = file_name
                     && folder_block_list.contains(&file_name)
                 {
+                    continue;
+                }
+
+                if let Some(file_name) = file_name
+                    && WALLET_DATA_DIRS.contains(&file_name)
+                {
+                    if reset_wallet {
+                        reset_wallet_data_dir(&path, file_name, network)?;
+                    }
                     continue;
                 }
 
@@ -914,11 +927,7 @@ fn reset_data_dir(dir_path: &Path, reset_wallet: bool, network: &str) -> Result<
                                 .unwrap_or(false)
                         });
 
-                let is_network_dir = path
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .map(|name| name == network)
-                    .unwrap_or(false);
+                let is_network_dir = file_name == Some(network);
 
                 if !reset_wallet && contains_wallet_config {
                     continue;
@@ -946,6 +955,77 @@ fn reset_data_dir(dir_path: &Path, reset_wallet: bool, network: &str) -> Result<
                 })?;
             }
         }
+    }
+    Ok(())
+}
+
+/// Resets `network`'s subdirectory inside a multi-network wallet data folder
+/// (`minotari-wallet`, `ootle-wallet`, or `burn_proofs`), leaving other networks intact.
+/// For `burn_proofs`, unclaimed proof files (`*.json` other than `pending_claims.json`)
+/// are kept so mined burns (including pre-burns) remain claimable if the seed is restored.
+fn reset_wallet_data_dir(
+    parent_dir: &Path,
+    folder_name: &str,
+    network: &str,
+) -> Result<(), String> {
+    let network_dir = parent_dir.join(network);
+    match std::fs::symlink_metadata(&network_dir) {
+        Ok(meta) if meta.file_type().is_dir() => {
+            if folder_name == "burn_proofs" {
+                reset_network_burn_proofs(&network_dir)?;
+            } else {
+                remove_dir_all(&network_dir).map_err(|e| {
+                    error!(target: LOG_TARGET_APP_LOGIC, "[reset_settings] Could not remove {network_dir:?} directory: {e:?}");
+                    format!("Could not remove directory: {e}")
+                })?;
+            }
+        }
+        Ok(_) => {
+            remove_file(&network_dir).map_err(|e| {
+                error!(target: LOG_TARGET_APP_LOGIC, "[reset_settings] Could not remove {network_dir:?} file: {e:?}");
+                format!("Could not remove file: {e}")
+            })?;
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.to_string()),
+    }
+    remove_dir_if_empty(parent_dir)
+}
+
+fn reset_network_burn_proofs(network_burn_dir: &Path) -> Result<(), String> {
+    for entry in read_dir(network_burn_dir).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let entry_path = entry.path();
+        let entry_type = entry.file_type().map_err(|e| e.to_string())?;
+        let is_unclaimed_proof = entry_type.is_file()
+            && entry_path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|name| name.ends_with(".json") && name != "pending_claims.json");
+        if is_unclaimed_proof {
+            continue;
+        }
+        if entry_type.is_dir() {
+            remove_dir_all(&entry_path).map_err(|e| {
+                error!(target: LOG_TARGET_APP_LOGIC, "[reset_settings] Could not remove {entry_path:?} directory: {e:?}");
+                format!("Could not remove directory: {e}")
+            })?;
+        } else {
+            remove_file(&entry_path).map_err(|e| {
+                error!(target: LOG_TARGET_APP_LOGIC, "[reset_settings] Could not remove {entry_path:?} file: {e:?}");
+                format!("Could not remove file: {e}")
+            })?;
+        }
+    }
+    remove_dir_if_empty(network_burn_dir)
+}
+
+fn remove_dir_if_empty(dir: &Path) -> Result<(), String> {
+    if read_dir(dir).map_err(|e| e.to_string())?.next().is_none() {
+        std::fs::remove_dir(dir).map_err(|e| {
+            error!(target: LOG_TARGET_APP_LOGIC, "[reset_settings] Could not remove {dir:?} directory: {e:?}");
+            format!("Could not remove directory: {e}")
+        })?;
     }
     Ok(())
 }
@@ -2914,6 +2994,150 @@ mod tests {
         );
         assert!(dir.path().join("mainnet/wallet_config.json").exists());
         assert!(dir.path().join("EBWebView/cache").exists());
+    }
+
+    #[test]
+    fn test_reset_keep_wallet_preserves_burn_proofs() {
+        const PROOF: &str = include_str!("ootle/test_burn_proof.json");
+        let dir = reset_fixture();
+        for (path, contents) in [
+            ("burn_proofs/esmeralda/claimable.json", PROOF),
+            ("burn_proofs/esmeralda/claimed/done.json", PROOF),
+            ("burn_proofs/esmeralda/pending_claims.json", "{}"),
+            ("burn_proofs/mainnet/mainnet_preburn.json", PROOF),
+        ] {
+            let full = dir.path().join(path);
+            std::fs::create_dir_all(full.parent().expect("parent")).expect("burn proof dir");
+            std::fs::write(full, contents).expect("burn proof file");
+        }
+
+        super::reset_configs_dir(&dir.path().join("app_configs/esmeralda"), false)
+            .expect("reset configs");
+        super::reset_data_dir(dir.path(), false, "esmeralda").expect("reset data");
+
+        for path in [
+            "burn_proofs/esmeralda/claimable.json",
+            "burn_proofs/esmeralda/claimed/done.json",
+            "burn_proofs/esmeralda/pending_claims.json",
+            "burn_proofs/mainnet/mainnet_preburn.json",
+        ] {
+            assert!(
+                dir.path().join(path).exists(),
+                "keep-wallet reset must preserve {path}"
+            );
+        }
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("burn_proofs/esmeralda/claimable.json"))
+                .expect("claimable proof"),
+            PROOF
+        );
+    }
+
+    #[test]
+    fn test_reset_full_scopes_wallet_dirs_to_active_network_and_keeps_unclaimed_burn_proofs() {
+        const PROOF: &str = include_str!("ootle/test_burn_proof.json");
+        let dir = reset_fixture();
+        for (path, contents) in [
+            ("minotari-wallet/mainnet/wallet.db", "mainnet L1 wallet"),
+            (
+                "ootle-wallet/mainnet/wallet.sqlite",
+                "mainnet imported L2 seed",
+            ),
+            ("burn_proofs/mainnet/mainnet_preburn.json", PROOF),
+            ("burn_proofs/mainnet/claimed/mainnet_done.json", PROOF),
+            ("burn_proofs/esmeralda/unclaimed_burn.json", PROOF),
+            ("burn_proofs/esmeralda/claimed/esme_done.json", PROOF),
+            ("burn_proofs/esmeralda/pending_claims.json", "{}"),
+            ("burn_proofs/esmeralda/partial.json.tmp", "partial"),
+        ] {
+            let full = dir.path().join(path);
+            std::fs::create_dir_all(full.parent().expect("parent")).expect("fixture dir");
+            std::fs::write(full, contents).expect("fixture file");
+        }
+
+        super::reset_configs_dir(&dir.path().join("app_configs/esmeralda"), true)
+            .expect("reset configs");
+        super::reset_data_dir(dir.path(), true, "esmeralda").expect("reset data");
+
+        // Active network's L1/L2 databases and settled/temporary burn state are removed.
+        for removed in [
+            "minotari-wallet/esmeralda",
+            "ootle-wallet/esmeralda",
+            "burn_proofs/esmeralda/claimed",
+            "burn_proofs/esmeralda/pending_claims.json",
+            "burn_proofs/esmeralda/partial.json.tmp",
+        ] {
+            assert!(
+                !dir.path().join(removed).exists(),
+                "full reset must remove {removed}"
+            );
+        }
+
+        // Unclaimed burn proof on the active network survives so re-importing the seed can claim it.
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("burn_proofs/esmeralda/unclaimed_burn.json"))
+                .expect("unclaimed esmeralda burn proof must survive"),
+            PROOF
+        );
+
+        // Other networks' wallets, imported L2 seeds, and burn proofs are untouched.
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("minotari-wallet/mainnet/wallet.db"))
+                .expect("mainnet L1 wallet"),
+            "mainnet L1 wallet"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("ootle-wallet/mainnet/wallet.sqlite"))
+                .expect("mainnet L2 wallet"),
+            "mainnet imported L2 seed"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("burn_proofs/mainnet/mainnet_preburn.json"))
+                .expect("mainnet pre-burn proof"),
+            PROOF
+        );
+        assert_eq!(
+            std::fs::read_to_string(
+                dir.path()
+                    .join("burn_proofs/mainnet/claimed/mainnet_done.json")
+            )
+            .expect("mainnet claimed proof"),
+            PROOF
+        );
+    }
+
+    #[test]
+    fn test_reset_full_removes_burn_proofs_dir_when_only_settled_claims_exist() {
+        const PROOF: &str = include_str!("ootle/test_burn_proof.json");
+        let dir = reset_fixture();
+        for (path, contents) in [
+            ("burn_proofs/esmeralda/claimed/done.json", PROOF),
+            ("burn_proofs/esmeralda/pending_claims.json", "{}"),
+        ] {
+            let full = dir.path().join(path);
+            std::fs::create_dir_all(full.parent().expect("parent")).expect("fixture dir");
+            std::fs::write(full, contents).expect("fixture file");
+        }
+
+        super::reset_data_dir(dir.path(), true, "esmeralda").expect("reset data");
+        assert!(!dir.path().join("burn_proofs").exists());
+
+        #[cfg(unix)]
+        {
+            let outside = tempfile::NamedTempFile::new().expect("outside file");
+            std::fs::write(outside.path(), "outside").expect("write outside");
+            let esme_burns = dir.path().join("burn_proofs/esmeralda");
+            std::fs::create_dir_all(&esme_burns).expect("esme burns");
+            std::os::unix::fs::symlink(outside.path(), esme_burns.join("linked.json"))
+                .expect("symlink");
+
+            super::reset_data_dir(dir.path(), true, "esmeralda").expect("reset symlink");
+            assert!(!dir.path().join("burn_proofs").exists());
+            assert_eq!(
+                std::fs::read_to_string(outside.path()).expect("outside intact"),
+                "outside"
+            );
+        }
     }
 
     #[test]
