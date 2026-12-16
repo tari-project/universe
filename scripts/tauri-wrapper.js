@@ -7,7 +7,16 @@ import path from 'path';
 
 const args = process.argv.slice(2);
 
-const envName = process.env.TARI_NETWORK || 'esmeralda';
+// TARI_NETWORK picks the env file (see src-tauri/build.rs). Release builds set it
+// together with TARI_TARGET_NETWORK; when only TARI_TARGET_NETWORK=mainnet is given,
+// load env.mainnet instead of silently falling back to esmeralda.
+function resolveEnvName(env) {
+    if (env.TARI_NETWORK) return env.TARI_NETWORK;
+    if (env.TARI_TARGET_NETWORK === 'mainnet') return 'mainnet';
+    return 'esmeralda';
+}
+
+const envName = resolveEnvName(process.env);
 console.log(`Loading environment file: ./src-tauri/env.${envName}`);
 
 const envPath = path.resolve(`./src-tauri/env.${envName}`);

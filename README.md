@@ -102,16 +102,24 @@ pnpm install
 pnpm run tauri build
 ```
 
-By default the build targets **testnet**. To build for mainnet, prefix the
-command with the `TARI_TARGET_NETWORK` environment variable:
+By default the build targets **testnet**. The network is selected by
+`TARI_NETWORK`, which loads `src-tauri/env.<network>`; `src-tauri/env.mainnet`
+then sets `TARI_TARGET_NETWORK=mainnet` for the Rust build. To build for
+mainnet:
 
 ```bash
 # Linux / macOS
-TARI_TARGET_NETWORK=mainnet pnpm run tauri build
+TARI_NETWORK=mainnet pnpm run tauri build
 
 # Windows (PowerShell)
-$env:TARI_TARGET_NETWORK="mainnet"; pnpm run tauri build
+$env:TARI_NETWORK="mainnet"; pnpm run tauri build
 ```
+
+Setting only `TARI_TARGET_NETWORK=mainnet` without `TARI_NETWORK` used to leave
+`src-tauri/env.esmeralda` loaded, so the binary still came out as a testnet
+build. The wrapper now treats `TARI_TARGET_NETWORK=mainnet` as `env.mainnet`
+when `TARI_NETWORK` is unset, but setting `TARI_NETWORK` explicitly is the
+supported way and matches what `.github/workflows/release.yml` does.
 
 ### Output
 
