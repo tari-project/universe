@@ -187,6 +187,38 @@ describe('L2Activity', () => {
         expect(screen.queryByTestId('l2-claim-row')).not.toBeInTheDocument();
     });
 
+    it('shows the direction and a settled status on a received change this wallet never submitted', async () => {
+        const history = [
+            { id: 1, transaction_id: null, amount: 5, source: 'scan', timestamp: 200 },
+        ] as L2Account['history'];
+        render(<L2Activity account={{ ...account, history }} filter="all-activity" />);
+
+        fireEvent.click(await screen.findByText('l2.source.scan'));
+
+        expect(await screen.findByText('details.direction')).toBeInTheDocument();
+        expect(screen.getByText('common:received')).toBeInTheDocument();
+        expect(screen.getByText('details.status-confirmed')).toBeInTheDocument();
+        expect(screen.queryByText('l2.details.transaction-id')).not.toBeInTheDocument();
+        expect(screen.queryByText('l2.details.fee')).not.toBeInTheDocument();
+    });
+
+    it('shows the submitted transaction status and fee when the change has one', async () => {
+        const history = [
+            { id: 1, transaction_id: 'tx-1', amount: -5, source: 'transaction', timestamp: 200 },
+        ] as L2Account['history'];
+        const transactions = [
+            { id: 'tx-1', status: 'Pending', fee: 1_000, invalid_reason: null, timestamp: 200 },
+        ] as L2Account['transactions'];
+        render(<L2Activity account={{ ...account, history, transactions }} filter="all-activity" />);
+
+        fireEvent.click(await screen.findByText('l2.source.transaction'));
+
+        expect(await screen.findByText('common:sent')).toBeInTheDocument();
+        expect(screen.getByText('Pending')).toBeInTheDocument();
+        expect(screen.queryByText('details.status-confirmed')).not.toBeInTheDocument();
+        expect(screen.getByText('tx-1')).toBeInTheDocument();
+    });
+
     it('shows the empty text when only claimed burns are left', async () => {
         serveBurns([burn('cc'.repeat(32), 'claimed')]);
         render(<L2Activity account={account} filter="all-activity" />);
