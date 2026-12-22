@@ -184,6 +184,8 @@ winreg = "0.52.0"
 mockall = "0.13"
 serial_test = "3.0"
 tari_script = "=6.3.0"
+# The mock runtime, to drive a PIN prompt in tests.
+tauri = { version = "2", features = ["test"] }
 test-case = "3.3"
 tokio-test = "0.4"
 wiremock = "0.6"

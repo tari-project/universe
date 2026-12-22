@@ -190,6 +190,10 @@ export type BackendStateUpdateEvent =
           payload: number;
       }
     | {
+          event_type: 'PinCreated';
+          payload: number;
+      }
+    | {
           event_type: 'UpdateGpuDevicesSettings';
           payload: Record<number, GpuDeviceSettings>;
       }

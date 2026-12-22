@@ -82,6 +82,7 @@ pub enum EventType {
     CreatePin,
     EnterPin,
     ClosePinDialog,
+    PinCreated,
     UpdateGpuDevicesSettings,
     PinLocked,
     SeedBackedUp,
