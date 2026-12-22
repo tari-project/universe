@@ -46,7 +46,7 @@ use tari_ootle_wallet_sdk_services::transaction_service::TransactionServiceHandl
 use tari_ootle_wallet_storage_sqlite::SqliteWalletStore;
 use tari_template_lib::{
     prelude::RistrettoPublicKeyBytes,
-    types::{Amount, constants::STEALTH_TARI_RESOURCE_ADDRESS},
+    types::{Amount, UtxoAddress, constants::STEALTH_TARI_RESOURCE_ADDRESS},
 };
 
 use super::{
@@ -232,6 +232,7 @@ async fn transfer_params(
     Ok(StealthTransferParams {
         fee_params: TransferFeeParams::new(input_selection),
         input_selection,
+        inputs: None,
         outputs: vec![output],
         badge_usage: BadgeUsage::None,
         resource_address: STEALTH_TARI_RESOURCE_ADDRESS,
@@ -255,7 +256,7 @@ async fn sign_and_submit(
     params.is_dry_run = false;
 
     let context = TransactionContext::with_accounts([*account.component_address()]);
-    let (lock, transaction) = build(sdk, account, params).await?;
+    let (lock, transaction, _) = build(sdk, account, params).await?;
     submit(sdk, transactions, transaction, context, Some(lock), pending).await
 }
 
@@ -380,6 +381,9 @@ fn rejection(status: TransactionStatus, reason: Option<&str>) -> Option<anyhow::
 /// targets amount + fee, so the fee changes the shape of the transaction being priced.
 /// `fit` runs before every dry run, so the outputs can follow the fee (a sweep pays it out
 /// of the amount).
+///
+/// The returned params spend the UTXOs the priced build spent: the submitted build must
+/// spend those same UTXOs to have the priced shape.
 async fn settle_fee(
     sdk: &OotleSdk,
     transactions: &TransactionServiceHandle,
@@ -389,7 +393,7 @@ async fn settle_fee(
 ) -> Result<StealthTransferParams, anyhow::Error> {
     for _ in 0..MAX_FEE_ROUNDS {
         fit(&mut params)?;
-        let (lock, transaction) = build(sdk, account.clone(), params.clone()).await?;
+        let (lock, transaction, inputs) = build(sdk, account.clone(), params.clone()).await?;
         lock.release();
         let result = with_indexer_timeout(transactions.submit_dry_run_transaction(transaction))
             .await?
@@ -399,6 +403,7 @@ async fn settle_fee(
             if let Some(reason) = finalize.any_reject() {
                 bail!("The L2 transaction would be rejected: {reason}");
             }
+            params.inputs = Some(inputs);
             return Ok(params);
         }
         params.max_fee = check_fee(finalize.required_fees(), MAX_L2_FEE)?;
@@ -433,31 +438,38 @@ async fn with_timeout<T>(
     })
 }
 
-/// Builds and signs the transfer. The returned guard holds the spent inputs locked
-/// until it's released, kept, or dropped.
+/// Builds and signs the transfer, returning the stealth UTXOs it spends with it. The
+/// returned guard holds the spent inputs locked until it's released, kept, or dropped.
 async fn build(
     sdk: &OotleSdk,
     account: AccountWithAddress,
     params: StealthTransferParams,
-) -> Result<(WalletLockDropGuard<'_, SqliteWalletStore>, Transaction), anyhow::Error> {
+) -> Result<
+    (
+        WalletLockDropGuard<'_, SqliteWalletStore>,
+        Transaction,
+        Vec<UtxoAddress>,
+    ),
+    anyhow::Error,
+> {
     let (lock, transfer) =
         with_indexer_timeout(sdk.stealth_transfer_api().transfer(account, params)).await??;
     let main_pk = RistrettoPublicKeyBytes::try_from(transfer.main_signer.public_key().as_bytes())?;
-    let main_signer = sdk.signer_api().with_context(&main_pk);
-    let transaction = match transfer.additional_signer.as_ref() {
-        Some(signer) => main_signer.sign(signer.key_id, transfer.transaction)?,
-        None => transfer.transaction.finish(),
-    };
-    let transaction = transfer
-        .utxo_spend_keys
+    let additional_signers: Vec<_> = transfer
+        .additional_signer
         .iter()
-        .try_fold(transaction, |tx, key| {
-            main_signer.sign_with_stealth_key(key, tx)
-        })?;
+        .map(|s| s.key_id)
+        .collect();
+    let transaction = sdk.signer_api().authorize(
+        &main_pk,
+        &additional_signers,
+        &transfer.utxo_spend_keys,
+        transfer.transaction.finish(),
+    )?;
     let transaction = sdk
         .signer_api()
         .sign(transfer.main_signer.key_id, transaction)?;
-    Ok((lock, transaction))
+    Ok((lock, transaction, transfer.inputs))
 }
 
 #[cfg(test)]
