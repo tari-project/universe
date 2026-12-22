@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render } from '@app/test/test-utils';
+import { invoke } from '@tauri-apps/api/core';
+import { fireEvent, render, screen } from '@app/test/test-utils';
 import { useWalletStore } from '@app/store/useWalletStore.ts';
+import { useSecurityStore } from '@app/store/useSecurityStore.ts';
 import { useSetupStore } from '@app/store/useSetupStore';
 import { AppModule, AppModuleStatus } from '@app/store/types/setup.ts';
 import SecureWalletWarning from './SecureWalletWarning';
@@ -36,5 +38,25 @@ describe('SecureWalletWarning (#3518)', () => {
         useWalletStore.setState({ is_pin_locked: true });
         const { container } = render(<SecureWalletWarning $isScrolled={false} isExchangeMiner={true} />);
         expect(container.firstChild).toBeNull();
+    });
+
+    it('asks the backend for a PIN prompt for an exchange miner', () => {
+        vi.mocked(invoke).mockClear();
+        useSecurityStore.setState({ modal: null });
+        useWalletStore.setState({ is_pin_locked: false });
+        render(<SecureWalletWarning $isScrolled={false} isExchangeMiner={true} />);
+        fireEvent.click(screen.getByRole('button'));
+        expect(invoke).toHaveBeenCalledWith('create_pin');
+        expect(useSecurityStore.getState().modal).toBeNull();
+    });
+
+    it('opens the intro for everyone else', () => {
+        vi.mocked(invoke).mockClear();
+        useSecurityStore.setState({ modal: null });
+        useWalletStore.setState({ is_pin_locked: false });
+        render(<SecureWalletWarning $isScrolled={false} isExchangeMiner={false} />);
+        fireEvent.click(screen.getByRole('button'));
+        expect(invoke).not.toHaveBeenCalledWith('create_pin');
+        expect(useSecurityStore.getState().modal).toBe('intro');
     });
 });

@@ -11,7 +11,15 @@ import { StepChip } from '@app/containers/floating/security/common.styles.ts';
 import { useExchangeStore } from '@app/store/useExchangeStore.ts';
 
 const pinArr = Array.from({ length: DEFAULT_PIN_LENGTH }, (_, i) => i);
-export default function CreatePin({ onClose, onSubmit }: { onClose?: () => void; onSubmit: (pin: string) => void }) {
+export default function CreatePin({
+    onClose,
+    onSubmit,
+    isSubmitting = false,
+}: {
+    onClose?: () => void;
+    onSubmit: (pin: string) => void;
+    isSubmitting?: boolean;
+}) {
     const isExchangeMiner = useExchangeStore((s) => s.currentExchangeMinerId !== 'universal');
     const { t } = useTranslation(['wallet', 'staged-security']);
 
@@ -33,7 +41,7 @@ export default function CreatePin({ onClose, onSubmit }: { onClose?: () => void;
             setInitialCode(codeValue);
             setIsConfirm(true);
             methods.reset();
-        } else {
+        } else if (codeValue.length === DEFAULT_PIN_LENGTH && codeValue === initialCode) {
             onSubmit(codeValue);
         }
     }
@@ -58,7 +66,7 @@ export default function CreatePin({ onClose, onSubmit }: { onClose?: () => void;
     }, [currentCode, initialCode, isConfirm]);
 
     const context = !isConfirm ? '' : 'confirm';
-    const submitDisabled = currentCode.length !== DEFAULT_PIN_LENGTH || (isConfirm && noMatch);
+    const submitDisabled = isSubmitting || currentCode.length !== DEFAULT_PIN_LENGTH || (isConfirm && noMatch);
 
     return (
         <FormProvider {...methods}>
@@ -85,7 +93,7 @@ export default function CreatePin({ onClose, onSubmit }: { onClose?: () => void;
                     >
                         {t('security.pin.create', { context })}
                     </Button>
-                    <TextButton onClick={handleSecondary} data-testid="pin-create-secondary">
+                    <TextButton onClick={handleSecondary} disabled={isSubmitting} data-testid="pin-create-secondary">
                         {t('security.pin.enter', { context: isConfirm ? 'new' : 'skip' })}
                     </TextButton>
                 </CTAWrapper>
