@@ -47,7 +47,7 @@ describe('L2ConvertModal', () => {
         ['shield', 'l2_shield', 'l2.shield.review-label'],
         ['unshield', 'l2_unshield', 'l2.unshield.review-label'],
     ] as const)('reviews a %s, then asks %s for exactly that amount', async (conversion, command, label) => {
-        vi.mocked(invoke).mockResolvedValue('tx_id');
+        vi.mocked(invoke).mockResolvedValue('tx_id' as never);
         renderModal(conversion);
         await review('1.5');
 
@@ -72,7 +72,7 @@ describe('L2ConvertModal', () => {
     });
 
     it('fills Max with what the backend says is left after the fee', async () => {
-        vi.mocked(invoke).mockResolvedValue(1_997_500);
+        vi.mocked(invoke).mockResolvedValue(1_997_500 as never);
         renderModal('unshield');
         fireEvent.click(await screen.findByTestId('l2-convert-max-button'));
 
