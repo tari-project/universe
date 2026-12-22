@@ -22,6 +22,7 @@
 
 use crate::APPLICATION_FOLDER_ID;
 use crate::configs::config_wallet::WalletId;
+use base64::{Engine, engine::general_purpose::STANDARD as BASE64};
 use keyring::{Entry, Error as KeyringError};
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
@@ -58,6 +59,48 @@ const MINOTARI_DB_ENTRY: &str = "minotari_db_password";
 const OOTLE_KEYRING_ENTRY: &str = "ootle_keyring_password";
 const MCP_TOKEN_KEY_ENTRY: &str = "mcp_token_key";
 const MINOTARI_DB_PASSWORD_BYTES: usize = 32;
+
+/// Marks a binary secret that was stored as base64 text (see `store_secret`). Neither raw
+/// format this module has written can start with it: a CBOR credential opens with a map
+/// header byte (0xA0..=0xBF) and a random password would have to begin with these exact
+/// bytes and then decode as base64.
+const TEXT_SECRET_PREFIX: &[u8] = b"tari-universe-b64:";
+
+/// Writes a binary secret to the entry.
+///
+/// On Linux it is stored as text. keyring 3.x sends every Secret Service secret with the
+/// content type `text/plain`, and KWallet's ksecretd rejects a `text/*` secret that is not
+/// valid UTF-8 (kwallet commit d6e87dc9e), so on KDE Plasma a raw binary write fails and no
+/// wallet can be created. Other platforms keep storing raw bytes.
+fn store_secret(entry: &Entry, secret: &[u8]) -> Result<(), KeyringError> {
+    if cfg!(target_os = "linux") {
+        entry.set_password(&encode_text_secret(secret))
+    } else {
+        entry.set_secret(secret)
+    }
+}
+
+/// Reads a secret written by `store_secret`, or a raw one written before it existed.
+fn load_secret(entry: &Entry) -> Result<Vec<u8>, KeyringError> {
+    entry.get_secret().map(decode_text_secret)
+}
+
+fn encode_text_secret(secret: &[u8]) -> Zeroizing<String> {
+    let mut encoded = Zeroizing::new(String::from_utf8_lossy(TEXT_SECRET_PREFIX).into_owned());
+    BASE64.encode_string(secret, &mut encoded);
+    encoded
+}
+
+fn decode_text_secret(stored: Vec<u8>) -> Vec<u8> {
+    let stored = Zeroizing::new(stored);
+    match stored.strip_prefix(TEXT_SECRET_PREFIX) {
+        Some(encoded) => match BASE64.decode(encoded) {
+            Ok(decoded) => decoded,
+            Err(_) => stored.to_vec(),
+        },
+        None => stored.to_vec(),
+    }
+}
 
 pub struct CredentialManager {
     service_name: String,
@@ -142,7 +185,7 @@ impl CredentialManager {
     /// Never overwrites a secret that is already there: the database it opens cannot be
     /// re-keyed, so a second value would lock the wallet out of its own scan history.
     fn read_or_create_password(entry: &Entry) -> Result<Zeroizing<String>, CredentialError> {
-        match entry.get_secret() {
+        match load_secret(entry) {
             Ok(secret) if !secret.is_empty() => return Ok(Zeroizing::new(hex::encode(secret))),
             Ok(_) | Err(KeyringError::NoEntry) => {}
             Err(e) => return Err(e.into()),
@@ -154,7 +197,7 @@ impl CredentialManager {
             .map_err(|_| {
                 CredentialError::Io(io::Error::other("Failed to generate a keyring password"))
             })?;
-        entry.set_secret(secret.as_slice())?;
+        store_secret(entry, secret.as_slice())?;
         Ok(Zeroizing::new(hex::encode(secret.as_slice())))
     }
 
@@ -171,14 +214,14 @@ impl CredentialManager {
     /// Overwrites the entry in place: deleting first leaves no credential at all when the write
     /// then fails, and with it the only copy of the seed.
     fn write_credential(entry: &Entry, credential: &Credential) -> Result<(), CredentialError> {
-        let serialized = serde_cbor::to_vec(credential)?;
-        entry.set_secret(&serialized)?;
+        let serialized = Zeroizing::new(serde_cbor::to_vec(credential)?);
+        store_secret(entry, &serialized)?;
         Ok(())
     }
 
     fn load_from_keyring(&self) -> Result<Credential, CredentialError> {
         let entry = Entry::new(&self.service_name, &self.username)?;
-        let encoded = match entry.get_secret() {
+        let encoded = match load_secret(&entry) {
             Ok(secret) => secret,
             Err(_e @ KeyringError::NoEntry) => {
                 return Err(CredentialError::NoEntry(self.username.clone()));
@@ -301,9 +344,59 @@ mod tests {
             .expect_err("the mock refuses this write");
 
         let stored: Credential =
-            serde_cbor::from_slice(&entry.get_secret().expect("the entry must still be present"))
+            serde_cbor::from_slice(&load_secret(&entry).expect("the entry must still be present"))
                 .expect("stored credential decodes");
         assert_eq!(stored.encrypted_seed, previous.encrypted_seed);
+    }
+
+    #[test]
+    fn a_binary_secret_round_trips_through_the_entry() {
+        let entry = Entry::new_with_credential(Box::new(MockCredential::default()));
+        let secret: Vec<u8> = (0..=255).collect();
+        store_secret(&entry, &secret).expect("store");
+        assert_eq!(load_secret(&entry).expect("load"), secret);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_stores_binary_secrets_as_utf8_text() {
+        let entry = Entry::new_with_credential(Box::new(MockCredential::default()));
+        let credential = Credential {
+            encrypted_seed: vec![0xff, 0xfe, 0x00, 0x80],
+        };
+        CredentialManager::write_credential(&entry, &credential).expect("write");
+
+        let stored = entry.get_secret().expect("stored");
+        assert!(stored.starts_with(TEXT_SECRET_PREFIX));
+        assert!(std::str::from_utf8(&stored).is_ok());
+    }
+
+    #[test]
+    fn raw_secrets_written_before_the_text_encoding_still_load() {
+        let entry = Entry::new_with_credential(Box::new(MockCredential::default()));
+        let credential = Credential {
+            encrypted_seed: vec![7, 8, 9],
+        };
+        entry
+            .set_secret(&serde_cbor::to_vec(&credential).expect("serialize"))
+            .expect("raw write");
+        let raw_bytes = [0xabu8; MINOTARI_DB_PASSWORD_BYTES];
+        let install_entry = Entry::new_with_credential(Box::new(MockCredential::default()));
+        install_entry.set_secret(&raw_bytes).expect("raw write");
+
+        let loaded: Credential =
+            serde_cbor::from_slice(&load_secret(&entry).expect("load")).expect("decode");
+        assert_eq!(loaded.encrypted_seed, credential.encrypted_seed);
+        let reused =
+            CredentialManager::read_or_create_password(&install_entry).expect("read password");
+        assert_eq!(*reused, hex::encode(raw_bytes));
+    }
+
+    #[test]
+    fn a_prefixed_value_that_is_not_base64_is_returned_unchanged() {
+        let mut stored = TEXT_SECRET_PREFIX.to_vec();
+        stored.extend_from_slice(b"not base64!");
+        assert_eq!(decode_text_secret(stored.clone()), stored);
     }
 
     #[test]
