@@ -3,7 +3,7 @@
  */
 import { describe, it, expect, beforeEach, vi, type Mock } from 'vitest';
 import { invoke } from '@tauri-apps/api/core';
-import { render, screen, waitFor } from '@app/test/test-utils';
+import { act, render, screen, waitFor } from '@app/test/test-utils';
 import { useNodeStore } from '@app/store/useNodeStore';
 import { TorDebug } from './TorDebug';
 
@@ -43,5 +43,25 @@ describe('TorDebug', () => {
 
         await waitFor(() => expect(invokeMock).toHaveBeenCalledWith('get_tor_entry_guards'));
         expect(screen.getByText('$OLD~startup')).toBeInTheDocument();
+    });
+
+    it('ignores a response from a panel that has closed', async () => {
+        let resolveOld!: (guards: string[]) => void;
+        invokeMock.mockImplementationOnce(
+            () =>
+                new Promise((resolve) => {
+                    resolveOld = resolve;
+                })
+        );
+        invokeMock.mockResolvedValueOnce(['$NEW~guard up']);
+
+        const firstPanel = render(<TorDebug />);
+        firstPanel.unmount();
+        render(<TorDebug />);
+        await waitFor(() => expect(screen.getByText('$NEW~guard')).toBeInTheDocument());
+
+        await act(async () => resolveOld(['$STALE~guard up']));
+        expect(screen.getByText('$NEW~guard')).toBeInTheDocument();
+        expect(screen.queryByText('$STALE~guard')).not.toBeInTheDocument();
     });
 });

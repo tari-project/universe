@@ -20,9 +20,16 @@ export const TorDebug = () => {
     // when the panel opens so it shows what Tor is using now. On failure (e.g. Tor not
     // running) keep the last known list.
     useEffect(() => {
+        let closed = false;
         invoke('get_tor_entry_guards')
-            .then(setTorEntryGuards)
+            .then((guards) => {
+                if (!closed) setTorEntryGuards(guards);
+            })
             .catch((e) => console.warn('Could not refresh Tor entry guards:', e));
+
+        return () => {
+            closed = true;
+        };
     }, []);
 
     return (
