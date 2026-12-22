@@ -2007,17 +2007,7 @@ pub fn l2_validate_address(address: String) -> Result<(), String> {
 #[tauri::command]
 pub async fn set_ootle_indexer_urls(urls: Vec<String>) -> Result<Vec<String>, String> {
     info!(target: LOG_TARGET_APP_LOGIC, "[set_ootle_indexer_urls] called");
-    let mut custom: Vec<url::Url> = Vec::new();
-    for url in urls
-        .iter()
-        .map(|url| url.trim())
-        .filter(|url| !url.is_empty())
-    {
-        let indexer = canonicalise_ootle_indexer_url(url).map_err(|e| e.to_string())?;
-        if !custom.contains(&indexer) {
-            custom.push(indexer);
-        }
-    }
+    let custom = custom_ootle_indexer_urls(&urls)?;
     check_ootle_indexers_network(&custom, Network::get_current_or_user_setting_or_default())
         .await
         .map_err(|e| e.to_string())?;
@@ -2029,6 +2019,24 @@ pub async fn set_ootle_indexer_urls(urls: Vec<String>) -> Result<Vec<String>, St
         OotleWalletManager::set_indexer_urls(resolved.clone()).await;
     }
     Ok(resolved.into_iter().map(String::from).collect())
+}
+
+/// Canonicalises the non-blank `urls`, rejecting any that canonicalise to one already
+/// listed so the user hears about it instead of the entry silently vanishing.
+fn custom_ootle_indexer_urls(urls: &[String]) -> Result<Vec<url::Url>, String> {
+    let mut custom: Vec<url::Url> = Vec::new();
+    for url in urls
+        .iter()
+        .map(|url| url.trim())
+        .filter(|url| !url.is_empty())
+    {
+        let indexer = canonicalise_ootle_indexer_url(url).map_err(|e| e.to_string())?;
+        if custom.contains(&indexer) {
+            return Err(format!("{indexer} is already in the list"));
+        }
+        custom.push(indexer);
+    }
+    Ok(custom)
 }
 
 /// Everything the L2 panel shows: accounts, XTR balances and history.
@@ -2892,8 +2900,40 @@ pub async fn set_custom_node_directory(path: String) -> Result<(), InvokeError> 
 
 #[cfg(test)]
 mod tests {
-    use super::canonicalise_remote_base_node_address;
-    use super::parse_tor_bridges_html;
+    use super::{
+        canonicalise_remote_base_node_address, custom_ootle_indexer_urls, parse_tor_bridges_html,
+    };
+
+    #[test]
+    fn test_custom_ootle_indexer_urls_duplicate_after_canonicalising_is_rejected() {
+        let err = custom_ootle_indexer_urls(&[
+            "https://indexer.example".to_string(),
+            "https://indexer.example/".to_string(),
+        ])
+        .expect_err("duplicate indexer accepted");
+        assert!(err.contains("https://indexer.example/"), "{err}");
+        assert!(err.contains("already in the list"), "{err}");
+    }
+
+    #[test]
+    fn test_custom_ootle_indexer_urls_blanks_skipped_and_distinct_kept_in_order() {
+        let urls = custom_ootle_indexer_urls(&[
+            " https://b.example ".to_string(),
+            "   ".to_string(),
+            String::new(),
+            "http://a.example:18300".to_string(),
+        ])
+        .expect("distinct indexers");
+        assert_eq!(
+            urls.into_iter().map(String::from).collect::<Vec<_>>(),
+            ["https://b.example/", "http://a.example:18300/"]
+        );
+    }
+
+    #[test]
+    fn test_custom_ootle_indexer_urls_invalid_url_is_rejected() {
+        assert!(custom_ootle_indexer_urls(&["ftp://indexer.example".to_string()]).is_err());
+    }
 
     fn reset_fixture() -> tempfile::TempDir {
         let dir = tempfile::tempdir().expect("reset directory");

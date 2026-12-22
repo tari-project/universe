@@ -146,6 +146,9 @@ i18n.use(HttpBackend)
         ],
         saveMissingTo: 'all',
         contextSeparator: '-',
+        // React escapes rendered text already; escaping here too shows "/" as "&#x2F;".
+        // <Trans> sites that interpolate untrusted text turn escaping back on locally.
+        interpolation: { escapeValue: false },
     })
     .then(() => {
         // eslint-disable-next-line no-console

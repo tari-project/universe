@@ -81,6 +81,16 @@ fn generate_monero_seed() -> Result<MoneroSeed, anyhow::Error> {
     }
 }
 
+/// The create-PIN dialog of prompt `id` stays open until it hears how setting the PIN went:
+/// it shows success on `PinCreated` and closes on `ClosePinDialog`.
+async fn report_created_pin(id: u64, result: &Result<(), anyhow::Error>) {
+    if result.is_ok() {
+        EventsEmitter::emit_pin_created(id).await;
+    } else {
+        EventsEmitter::emit_close_pin_dialog(id).await;
+    }
+}
+
 /// The wallet's view private key, in hex.
 ///
 /// The key has to keep living in `config_wallet.json` as a plain hex string, so
@@ -556,8 +566,29 @@ impl InternalWallet {
     ) -> Result<SafePassword, anyhow::Error> {
         // The wallet and the Monero flag are captured by the caller before this dialog; nothing
         // read after it may decide which credentials are rewritten.
-        let pin_password = PinManager::create_pin(app_handle).await?;
+        let (prompt_id, pin_password) = PinManager::create_pin(app_handle).await?;
+        let result = InternalWallet::recover_seeds_with_pin(
+            app_handle,
+            tari_seed,
+            owned_wallet,
+            monero_address_is_generated,
+            monero_seed,
+            &pin_password,
+        )
+        .await;
+        report_created_pin(prompt_id, &result).await;
+        result.map(|()| pin_password)
+    }
 
+    /// Re-enciphers the seeds of a wallet whose PIN was forgotten with the new PIN.
+    async fn recover_seeds_with_pin(
+        app_handle: &AppHandle,
+        tari_seed: CipherSeed,
+        owned_wallet: &TariWalletDetails,
+        monero_address_is_generated: bool,
+        monero_seed: Option<MoneroSeed>,
+        pin_password: &SafePassword,
+    ) -> Result<(), anyhow::Error> {
         let encrypted_monero_seed = if monero_address_is_generated {
             let _monero_credential = MONERO_CREDENTIAL_LOCK.lock().await;
             // The old Monero blob is enciphered with the forgotten PIN, so it is replaced here:
@@ -573,7 +604,7 @@ impl InternalWallet {
                     (monero_seed, Some(monero_address))
                 }
             };
-            let encrypted_monero_seed = cryptography::encrypt(monero_seed.inner(), &pin_password)?;
+            let encrypted_monero_seed = cryptography::encrypt(monero_seed.inner(), pin_password)?;
             InternalWallet::set_credentials(
                 app_handle,
                 WalletId::new(MONERO_WALLET_ID.to_string()),
@@ -624,7 +655,7 @@ impl InternalWallet {
             }
         }
 
-        Ok(pin_password)
+        Ok(())
     }
 
     /// Restore the unpinned seeds after a partial PIN setup failure.
@@ -666,8 +697,17 @@ impl InternalWallet {
             // The stored seeds are already enciphered with a PIN and nothing decrypts twice.
             return Err(anyhow!("A PIN is already set for this wallet"));
         }
-        let pin_password = PinManager::create_pin(app_handle).await?;
+        let (prompt_id, pin_password) = PinManager::create_pin(app_handle).await?;
+        let result = InternalWallet::encipher_seeds_with_pin(app_handle, &pin_password).await;
+        report_created_pin(prompt_id, &result).await;
+        result.map(|()| pin_password)
+    }
 
+    /// Enciphers the stored plain seeds with a new PIN and marks the wallet PIN locked.
+    async fn encipher_seeds_with_pin(
+        app_handle: &AppHandle,
+        pin_password: &SafePassword,
+    ) -> Result<(), anyhow::Error> {
         // Read the Tari seed before any credential is rewritten, so a wallet whose Tari seed is
         // unreadable keeps its Monero seed as it is.
         let tari_seed = InternalWallet::get_tari_seed(None).await?;
@@ -702,14 +742,14 @@ impl InternalWallet {
             .await?
             .encrypted_seed;
             let encrypted_monero_seed =
-                if let Ok(plain) = cryptography::decrypt(&stored_monero_seed, &pin_password) {
+                if let Ok(plain) = cryptography::decrypt(&stored_monero_seed, pin_password) {
                     plain_monero_seed = Some(plain);
                     stored_monero_seed
                 } else if stored_monero_seed.len() == 32 {
                     // A plain Monero seed, as written before any PIN existed.
                     plain_monero_seed = Some(Zeroizing::new(stored_monero_seed.clone()));
                     let encrypted_monero_seed =
-                        cryptography::encrypt(&stored_monero_seed, &pin_password)?;
+                        cryptography::encrypt(&stored_monero_seed, pin_password)?;
                     // Do not hold MONERO_CREDENTIAL_LOCK across a keyring dialog. If the Tari
                     // write below fails, restore this plain seed before releasing the lock.
                     InternalWallet::set_credentials(
@@ -775,7 +815,7 @@ impl InternalWallet {
                 Hidden::hide(Some(encrypted_tari_seed.clone()));
         }
 
-        Ok(pin_password)
+        Ok(())
     }
 
     async fn get_credentials(

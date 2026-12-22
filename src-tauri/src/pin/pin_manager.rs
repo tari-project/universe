@@ -27,7 +27,7 @@ use std::{
 
 use serde::Deserialize;
 use tari_utilities::SafePassword;
-use tauri::{AppHandle, Emitter, Listener};
+use tauri::{AppHandle, Emitter, Listener, Runtime};
 use tokio::sync::oneshot;
 
 use crate::{
@@ -148,9 +148,11 @@ impl PinManager {
         Ok(())
     }
 
-    pub async fn create_pin(app_handle: &AppHandle) -> Result<SafePassword, anyhow::Error> {
-        let pin = create_pin_dialog(app_handle).await?;
-        Ok(SafePassword::from(pin))
+    /// Ask the user for a new PIN. Returns the id of the prompt with it: once answered, the
+    /// dialog waits until the caller emits `PinCreated` or `ClosePinDialog` for that id.
+    pub async fn create_pin(app_handle: &AppHandle) -> Result<(u64, SafePassword), anyhow::Error> {
+        let (id, pin) = create_pin_dialog(app_handle).await?;
+        Ok((id, SafePassword::from(pin)))
     }
 
     pub async fn set_pin_locked() -> Result<(), anyhow::Error> {
@@ -232,10 +234,11 @@ fn pin_for_prompt(payload: &str, id: u64) -> Option<Option<String>> {
     )
 }
 
-async fn pin_dialog_with_emitter<F, Fut>(
-    app_handle: &AppHandle,
+/// Returns the prompt id with the PIN.
+async fn pin_dialog_with_emitter<R: Runtime, F, Fut>(
+    app_handle: &AppHandle<R>,
     emit_fn: F,
-) -> Result<String, anyhow::Error>
+) -> Result<(u64, String), anyhow::Error>
 where
     F: Fn(u64) -> Fut,
     Fut: std::future::Future<Output = ()>,
@@ -260,7 +263,7 @@ where
     let response = tokio::time::timeout(PIN_PROMPT_TIMEOUT, rx).await;
     listener_guard.2 = None;
     match response {
-        Ok(Ok(Some(pin))) => Ok(pin),
+        Ok(Ok(Some(pin))) => Ok((id, pin)),
         Err(_elapsed) => {
             log::info!(target: LOG_TARGET_APP_LOGIC, "PIN entry timed out");
             EventsEmitter::emit_close_pin_dialog(id).await;
@@ -273,9 +276,9 @@ where
     }
 }
 
-struct PinDialogListener<'a>(&'a AppHandle, tauri::EventId, Option<u64>);
+struct PinDialogListener<'a, R: Runtime>(&'a AppHandle<R>, tauri::EventId, Option<u64>);
 
-impl Drop for PinDialogListener<'_> {
+impl<R: Runtime> Drop for PinDialogListener<'_, R> {
     fn drop(&mut self) {
         self.0.unlisten(self.1);
         if let Some(id) = self.2 {
@@ -298,15 +301,41 @@ async fn enter_pin_dialog(
         EventsEmitter::emit_ask_for_pin(id, context.clone())
     })
     .await
+    .map(|(_id, pin)| pin)
 }
 
-async fn create_pin_dialog(app_handle: &AppHandle) -> Result<String, anyhow::Error> {
+async fn create_pin_dialog(app_handle: &AppHandle) -> Result<(u64, String), anyhow::Error> {
     pin_dialog_with_emitter(app_handle, EventsEmitter::emit_set_pin).await
 }
 
 #[cfg(test)]
 mod tests {
-    use super::pin_for_prompt;
+    use super::{pin_dialog_with_emitter, pin_for_prompt};
+    use tauri::Emitter;
+
+    #[tokio::test]
+    async fn an_answered_dialog_returns_the_prompt_id_with_the_pin() {
+        let app = tauri::test::mock_app();
+        let handle = app.handle().clone();
+        let asked = std::sync::Mutex::new(None);
+        let (id, pin) = pin_dialog_with_emitter(&handle, |id| {
+            *asked.lock().expect("asked lock") = Some(id);
+            let handle = handle.clone();
+            async move {
+                handle
+                    .emit(
+                        "pin-dialog-response",
+                        serde_json::json!({ "id": id, "pin": "012345" }),
+                    )
+                    .expect("answer the prompt");
+            }
+        })
+        .await
+        .expect("the prompt was answered");
+
+        assert_eq!(Some(id), *asked.lock().expect("asked lock"));
+        assert_eq!(pin, "012345");
+    }
 
     #[test]
     fn only_a_response_to_this_prompt_counts() {
