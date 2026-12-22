@@ -83,13 +83,13 @@
         "eslint-plugin-react-compiler": "^19.1.0-rc.2",
         "eslint-plugin-react-hooks": "^6.1.1",
         "globals": "^16.5.0",
-        "jsdom": "^26.1.0",
+        "jsdom": "^27.4.0",
         "knip": "^5.82.1",
         "prettier": "^3.8.1",
         "react-qrcode-logo": "^4.0.0",
         "typescript": "^5.9.3",
         "typescript-eslint": "^8.55.0",
-        "vite": "^7.3.7",
+        "vite": "^7.3.8",
         "vitest": "^4.1.12"
     },
     "overrides": {
