@@ -14,6 +14,8 @@ interface State {
     pinContext: PinPromptContext | null;
     /** The backend prompt the open PIN dialog answers. */
     pinPromptId: number | null;
+    /** The last create-PIN prompt the backend confirmed it set the PIN for. */
+    pinCreatedPromptId: number | null;
 }
 
 interface Actions {
@@ -25,6 +27,7 @@ const initialState: State = {
     pinResolver: null,
     pinContext: null,
     pinPromptId: null,
+    pinCreatedPromptId: null,
 };
 
 export const useSecurityStore = create<State & Actions>()((set) => ({

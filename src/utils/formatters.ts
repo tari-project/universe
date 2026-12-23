@@ -96,7 +96,8 @@ export function formatNumber(value: number, preset: FormatPreset): string {
             if (value < 10000) {
                 return formatDecimalCompact(value);
             }
-            return formatValue(roundCompactDecimals(value), {
+            // Plain count: floor to two digits of the compact unit (90,812 -> 90.81K), never round up.
+            return formatValue(roundCompactDecimals(value, 0), {
                 notation: 'compact',
             });
         case FormatPreset.PERCENT:

@@ -13,6 +13,7 @@ import { AnimatePresence } from 'motion/react';
 import { useTranslation } from 'react-i18next';
 import { useSetupStore } from '@app/store/useSetupStore';
 import { setupStoreSelectors } from '@app/store/selectors/setupStoreSelectors';
+import { invoke } from '@tauri-apps/api/core';
 
 interface Props {
     $isScrolled: boolean;
@@ -31,8 +32,21 @@ export default function SecureWalletWarning({ $isScrolled, isExchangeMiner }: Pr
         return null;
     }
 
+    if (pinLocked === undefined) {
+        // Don't flash the "set a PIN" warning until the backend has reported
+        // whether a PIN is set at all (#3518).
+        return null;
+    }
+
     const handleClick = () => {
-        setModal(isExchangeMiner ? 'create_pin' : 'intro');
+        if (!isExchangeMiner) {
+            setModal('intro');
+            return;
+        }
+        // The backend opens the dialog with a prompt id, so the answer reaches it.
+        invoke('create_pin').catch((error) => {
+            console.error('Failed to create PIN:', error);
+        });
     };
 
     const isHidden = isExchangeMiner ? pinLocked : seedBackedUp && pinLocked;
