@@ -112,13 +112,11 @@ tari_ootle_app_utilities = { git = "https://github.com/tari-project/tari-ootle.g
 # with the published tari_sidechain (same JSON).
 tari_sidechain = { git = "https://github.com/tari-project/tari-ootle.git", rev = "1413d2a1ee6cd92ac6c63d46c63d55bfd3cace26" }
 tauri = { version = "2", features = [
-  "protocol-asset",
   "isolation",
   "macos-private-api",
   "image-png",
   "image-ico",
   "tray-icon",
-  "devtools",
 ] }
 tauri-plugin-cli = "2"
 tauri-plugin-clipboard-manager = "2.2.0"
