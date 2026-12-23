@@ -191,12 +191,6 @@ pub struct NodeTypeUpdatePayload {
     pub node_connection_address: Option<String>,
 }
 
-#[derive(Debug, Serialize, Clone, PartialEq, Eq)]
-pub struct TorFallbackPayload {
-    pub active: bool,
-    pub reason: Option<String>,
-}
-
 #[derive(Debug, Clone, Serialize)]
 pub struct WalletScanningProgressUpdatePayload {
     pub scanned_height: u64,

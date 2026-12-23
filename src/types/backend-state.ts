@@ -15,7 +15,6 @@ import {
     SetupPhase,
     ShowReleaseNotesPayload,
     TariAddressUpdatePayload,
-    TorFallbackPayload,
     WalletScanningProgressUpdatePayload,
     TransactionOrigin,
     WalletUIMode,
@@ -48,7 +47,7 @@ export type BackendStateUpdateEvent =
       }
     | {
           event_type: 'TorFallback';
-          payload: TorFallbackPayload;
+          payload: string;
       }
     | {
           event_type: 'SetupProgressUpdate';

@@ -51,10 +51,10 @@ import {
     updateSetupProgress,
 } from '@app/store/actions/setupStoreActions';
 import {
-    handleTorFallback,
     setBackgroundNodeState,
     setNodeStoreState,
     setTorEntryGuards,
+    showTorFallbackToast,
 } from '@app/store/useNodeStore';
 import {
     handleExchangeIdChanged,
@@ -123,7 +123,7 @@ const useTauriEventsListener = () => {
                         setTorEntryGuards(event.payload);
                         break;
                     case 'TorFallback':
-                        handleTorFallback(event.payload);
+                        showTorFallbackToast(event.payload);
                         break;
                     case 'InitialSetupFinished':
                         setInitialSetupFinished(true);
