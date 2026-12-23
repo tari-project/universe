@@ -4,6 +4,7 @@ import { openSettingsTab } from '../helpers/settings';
 import { sel } from '../helpers/selectors';
 import { waitForMiningReady } from '../helpers/wait-for';
 import { openL2, l2Address } from '../helpers/l2/ui';
+import { markFixtureSeedBackedUp } from '../helpers/fixtures';
 
 test('test_setup_pin_and_l2_ui_unlocks_localnet_wallet', async ({ appPage: page }) => {
     await page.getByRole('button', { name: 'Secure my wallet' }).click({ timeout: 180_000 });
@@ -11,6 +12,7 @@ test('test_setup_pin_and_l2_ui_unlocks_localnet_wallet', async ({ appPage: page 
     // Navigation is rendered before the backend's wallet/L2 setup phase has finished.
     await waitForMiningReady(page, 180_000);
     await openSettingsTab(page, 'wallet');
+    await markFixtureSeedBackedUp(page);
     // Creation finishes encrypting the seed before the backend publishes PinLocked.
     await expect(page.locator(sel.settings.setupPin)).not.toBeVisible({ timeout: 60_000 });
     await page.keyboard.press('Escape');
