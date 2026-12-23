@@ -22,8 +22,9 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU16, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Error, anyhow};
 use async_trait::async_trait;
@@ -50,6 +51,10 @@ use crate::{
 };
 
 const TOR_CONTROL_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long `network-liveness=down` is treated as `Initializing` before it counts as a
+/// warning again. `ProcessWatcher` never restarts an `Initializing` process, so without a cap a
+/// Tor that is wedged reporting the network as down would never be recovered.
+const TOR_OFFLINE_GRACE: Duration = Duration::from_secs(15 * 60);
 
 /// Regenerable Tor directory-cache files that can become stale or corrupted and
 /// wedge bootstrapping. Deliberately excludes `state` (entry guards), `lock`,
@@ -168,7 +173,7 @@ fn prepare_tor_working_dir(data_dir: &Path) -> Result<PathBuf, Error> {
     Ok(working_dir)
 }
 
-fn classify_tor_health(status: TorStatus) -> HealthStatus {
+fn classify_tor_health(status: TorStatus, offline_for: Duration) -> HealthStatus {
     if status.network_liveness {
         if status.is_bootstrapped {
             HealthStatus::Healthy
@@ -185,7 +190,12 @@ fn classify_tor_health(status: TorStatus) -> HealthStatus {
             target: LOG_TARGET_STATUSES,
             "Tor network liveness is down; waiting for connectivity without restarting: {status:?}"
         );
-        HealthStatus::Initializing
+        if offline_for < TOR_OFFLINE_GRACE {
+            HealthStatus::Initializing
+        } else {
+            warn!(target: LOG_TARGET_STATUSES, "Tor network liveness down for {offline_for:?}: {status:?}");
+            HealthStatus::Warning
+        }
     }
 }
 
@@ -429,6 +439,7 @@ impl ProcessAdapter for TorAdapter {
                 control_port,
                 status_broadcast: self.status_broadcast.clone(),
                 base_path: data_dir,
+                offline_since: Arc::default(),
             },
         ))
     }
@@ -447,6 +458,7 @@ pub(crate) struct TorStatusMonitor {
     pub control_port: u16,
     status_broadcast: watch::Sender<TorStatus>,
     base_path: PathBuf,
+    offline_since: Arc<std::sync::Mutex<Option<Instant>>>,
 }
 
 impl TorStatusMonitor {
@@ -462,7 +474,17 @@ impl StatusMonitor for TorStatusMonitor {
         match timeout(timeout_duration, client.get_info()).await {
             Ok(Ok(status)) => {
                 let _res = self.status_broadcast.send(status);
-                classify_tor_health(status)
+                let offline_for = match self.offline_since.lock() {
+                    Ok(mut since) if !status.network_liveness => {
+                        since.get_or_insert_with(Instant::now).elapsed()
+                    }
+                    Ok(mut since) => {
+                        *since = None;
+                        Duration::ZERO
+                    }
+                    Err(_) => Duration::ZERO,
+                };
+                classify_tor_health(status, offline_for)
             }
             Ok(Err(e)) => {
                 warn!(target: LOG_TARGET_STATUSES, "Failed to get Tor Healthcheck status: {e}");
@@ -502,6 +524,11 @@ impl StatusMonitor for TorStatusMonitor {
         }
 
         let _res = self.status_broadcast.send(TorStatus::default());
+        // The watcher reuses this monitor after the restart: give the new process a fresh grace
+        // period, so a long offline spell costs one restart per TOR_OFFLINE_GRACE, not one every poll.
+        if let Ok(mut since) = self.offline_since.lock() {
+            *since = None;
+        }
 
         Ok(HandleUnhealthyResult::Continue)
     }
@@ -639,39 +666,64 @@ mod tests {
     #[test]
     fn classify_tor_health_does_not_mark_offline_as_warning() {
         assert_eq!(
-            classify_tor_health(TorStatus {
-                bootstrap_phase: 100,
-                is_bootstrapped: true,
-                network_liveness: true,
-                circuit_ok: true,
-            }),
+            classify_tor_health(
+                TorStatus {
+                    bootstrap_phase: 100,
+                    is_bootstrapped: true,
+                    network_liveness: true,
+                    circuit_ok: true,
+                },
+                Duration::ZERO
+            ),
             HealthStatus::Healthy
         );
         assert_eq!(
-            classify_tor_health(TorStatus {
-                bootstrap_phase: 100,
-                is_bootstrapped: true,
-                network_liveness: false,
-                circuit_ok: false,
-            }),
+            classify_tor_health(
+                TorStatus {
+                    bootstrap_phase: 100,
+                    is_bootstrapped: true,
+                    network_liveness: false,
+                    circuit_ok: false,
+                },
+                Duration::ZERO
+            ),
             HealthStatus::Initializing
         );
         assert_eq!(
-            classify_tor_health(TorStatus {
-                bootstrap_phase: 25,
-                is_bootstrapped: false,
-                network_liveness: false,
-                circuit_ok: false,
-            }),
+            classify_tor_health(
+                TorStatus {
+                    bootstrap_phase: 25,
+                    is_bootstrapped: false,
+                    network_liveness: false,
+                    circuit_ok: false,
+                },
+                Duration::ZERO
+            ),
             HealthStatus::Initializing
         );
         assert_eq!(
-            classify_tor_health(TorStatus {
-                bootstrap_phase: 50,
-                is_bootstrapped: false,
-                network_liveness: true,
-                circuit_ok: false,
-            }),
+            classify_tor_health(
+                TorStatus {
+                    bootstrap_phase: 50,
+                    is_bootstrapped: false,
+                    network_liveness: true,
+                    circuit_ok: false,
+                },
+                Duration::ZERO
+            ),
+            HealthStatus::Warning
+        );
+        // Offline past the grace period counts as a warning again, so a wedged Tor recovers.
+        assert_eq!(
+            classify_tor_health(
+                TorStatus {
+                    bootstrap_phase: 100,
+                    is_bootstrapped: true,
+                    network_liveness: false,
+                    circuit_ok: false,
+                },
+                TOR_OFFLINE_GRACE
+            ),
             HealthStatus::Warning
         );
     }
@@ -729,6 +781,7 @@ mod tests {
             control_port: port,
             status_broadcast: tx,
             base_path: temp.path().to_path_buf(),
+            offline_since: Arc::default(),
         };
         let mut child = MockProcessInstance::new();
         let tracker = TaskTracker::new();
@@ -816,6 +869,7 @@ mod tests {
             control_port: 0,
             status_broadcast: tx,
             base_path: temp.path().to_path_buf(),
+            offline_since: Arc::default(),
         };
 
         // First recovery after being bootstrapped keeps caches and guards, clearing only the cookie.
@@ -876,6 +930,7 @@ mod tests {
             control_port: 0,
             status_broadcast: tx,
             base_path: temp.path().to_path_buf(),
+            offline_since: Arc::default(),
         };
 
         let result = monitor
