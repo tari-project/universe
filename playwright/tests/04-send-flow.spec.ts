@@ -6,6 +6,7 @@ import type { Page } from '@playwright/test';
 import { DatabaseSync } from 'node:sqlite';
 import path from 'node:path';
 import { getAppDataDir } from '../helpers/app-dirs';
+import { answerPinPrompt, TEST_PIN } from '../helpers/pin';
 
 const INVALID_ADDRESS = 'this-is-not-a-valid-tari-address';
 const VALID_ADDRESS = TEST_WALLET.address;
@@ -19,6 +20,14 @@ async function openSendModal(page: Page) {
   const addressInput = page.locator(sel.send.addressInput);
   await addressInput.waitFor({ state: 'visible', timeout: 5_000 });
   return addressInput;
+}
+
+async function confirmSendWithPin(page: Page) {
+  const confirm = page.locator(sel.send.confirmButton);
+  await confirm.waitFor({ state: 'visible', timeout: 30_000 });
+  await confirm.click({ timeout: 10_000 });
+  await page.locator(sel.pin.input).waitFor({ state: 'visible', timeout: 30_000 });
+  await answerPinPrompt(page, TEST_PIN);
 }
 
 /**
@@ -115,17 +124,8 @@ test.describe('Send Transaction Flow', () => {
     await expect(submitBtn).toBeEnabled({ timeout: 5_000 });
     await submitBtn.click({ timeout: 5_000 });
 
-    // --- Confirm ---
-    // No PIN, so the backend's confirmation dialog is the only review step.
-    await expect(page.getByText(/Confirm transaction/i).first()).toBeVisible({ timeout: 30_000 });
-    await expect(page.getByText(/Review transaction/i)).toHaveCount(0);
-    await expect(page.locator(sel.send.confirmButton)).toHaveCount(0);
-    await expect(page.getByText(VALID_ADDRESS.slice(0, 8)).first()).toBeVisible({ timeout: 5_000 });
-    await expect(page.getByText(TX_MESSAGE).first()).toBeVisible({ timeout: 5_000 });
-
-    const appConfirmBtn = page.locator(sel.send.appConfirmButton);
-    await appConfirmBtn.waitFor({ state: 'visible', timeout: 5_000 });
-    await appConfirmBtn.click({ timeout: 10_000 });
+    // --- Confirm through the secured-wallet review and PIN prompt ---
+    await confirmSendWithPin(page);
 
     await expect(page.getByText(/on the way/i).first()).toBeVisible({ timeout: 30_000 });
     await expect(page.getByText(/You're Done/i).first()).toBeVisible({ timeout: 60_000 });
@@ -216,8 +216,7 @@ test.describe('Send Transaction Flow', () => {
     // An exchange supplies the ID in its address; the user leaves Message blank.
     await expect(page.locator(sel.send.messageInput)).toHaveValue('');
     await page.locator(sel.send.reviewButton).click();
-    await expect(page.getByText(/Confirm transaction/i).first()).toBeVisible({ timeout: 30_000 });
-    await page.locator(sel.send.appConfirmButton).click();
+    await confirmSendWithPin(page);
     await expect(page.getByText(/You're Done/i).first()).toBeVisible({ timeout: 60_000 });
     await page.locator(sel.send.doneButton).click();
 
