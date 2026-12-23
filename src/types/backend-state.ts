@@ -46,6 +46,10 @@ export type BackendStateUpdateEvent =
           payload: string[];
       }
     | {
+          event_type: 'TorFallback';
+          payload: string;
+      }
+    | {
           event_type: 'SetupProgressUpdate';
           payload: ProgressTrackerUpdatePayload;
       }
