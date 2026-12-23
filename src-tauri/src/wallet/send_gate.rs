@@ -66,7 +66,7 @@ use crate::events::McpTransactionConfirmationPayload;
 use crate::events::PinPromptContext;
 use crate::events_emitter::EventsEmitter;
 use crate::mcp::rate_limiter::TransactionRateLimiter;
-use crate::ootle::{Conversion, OotleWalletManager};
+use crate::ootle::{Conversion, L2TransferVisibility, OotleWalletManager};
 use crate::pin::{PinCancelled, PinManager};
 use crate::wallet::minotari_wallet::transaction::parse_destination_address;
 use crate::wallet::minotari_wallet::{
@@ -258,6 +258,8 @@ pub struct GatedL2SendRequest {
     pub account: String,
     /// Pay reference for the recipient, UTF-8, at most 64 bytes.
     pub pay_ref: Option<String>,
+    /// Whether the transfer output is private (stealth) or public (revealed).
+    pub visibility: L2TransferVisibility,
 }
 
 /// A shield or unshield of one of the wallet's own L2 accounts. Only the in-app UI can ask
@@ -285,6 +287,7 @@ pub enum SpendKind {
         account: String,
         /// The pay reference the output carries, as text.
         pay_ref: Option<String>,
+        visibility: L2TransferVisibility,
     },
     L2Claim {
         commitment: String,
@@ -364,12 +367,14 @@ impl SpendKind {
                 destination,
                 account,
                 pay_ref,
+                visibility,
             } => PinPromptContext::L2Send {
                 amount_micro_minotari,
                 destination: destination.clone(),
                 account: account.clone(),
                 pay_ref: pay_ref.clone(),
                 origin: origin.as_str().to_string(),
+                visibility: *visibility,
                 fee_micro_minotari: None,
             },
             SpendKind::L2Claim { commitment } => PinPromptContext::L2Claim {
@@ -870,6 +875,7 @@ pub async fn gated_l2_send(request: GatedL2SendRequest) -> Result<String, Transa
         destination,
         account,
         pay_ref,
+        visibility,
     } = request;
 
     check_l2_allowed(
@@ -878,16 +884,17 @@ pub async fn gated_l2_send(request: GatedL2SendRequest) -> Result<String, Transa
     )
     .await?;
     let amount_u64 = parse_amount(&amount)?;
-    if origin == SendOrigin::Tapplet {
+    if origin == SendOrigin::Tapplet && visibility == L2TransferVisibility::Private {
         check_tapplet_pay_ref(pay_ref.as_deref())?;
     }
     let address = OotleWalletManager::parse_address(&destination)?;
-    let (pay_ref, memo) = l2_send_memo(pay_ref.as_deref(), &address)?.unzip();
+    let (pay_ref, memo) = l2_send_memo(pay_ref.as_deref(), &address, visibility)?.unzip();
     // The parsed form, so the PIN prompt never shows padding the parser trimmed away.
     let kind = SpendKind::L2Send {
         destination: address.to_string(),
         account,
         pay_ref,
+        visibility,
     };
     let pass = pass_gates(origin, request_id, &amount, amount_u64, &kind, &None).await?;
 
@@ -904,6 +911,7 @@ pub async fn gated_l2_send(request: GatedL2SendRequest) -> Result<String, Transa
         &account,
         address,
         amount_u64,
+        visibility,
         memo,
         pass.pin_context,
     )
@@ -913,11 +921,22 @@ pub async fn gated_l2_send(request: GatedL2SendRequest) -> Result<String, Transa
 /// The pay reference an L2 send carries, as text for the PIN prompt, and the output memo
 /// holding it. An explicit `pay_ref` must match the one embedded in the destination
 /// address, if there is one; without an explicit one the embedded one is used.
+/// Public transfers have no memo, so refuse a reference before asking for consent.
 fn l2_send_memo(
     pay_ref: Option<&str>,
     destination: &OotleAddress,
+    visibility: L2TransferVisibility,
 ) -> Result<Option<(String, Memo)>, TransactionError> {
     let embedded = destination.destination_tag().map(|tag| tag.as_bytes());
+    if visibility == L2TransferVisibility::Public {
+        if pay_ref.is_some() || embedded.is_some() {
+            return Err(TransactionError::InvalidAddress(
+                "Public L2 sends cannot carry a pay reference; remove it or send privately"
+                    .to_string(),
+            ));
+        }
+        return Ok(None);
+    }
     let bytes = match (pay_ref.map(str::as_bytes), embedded) {
         (Some(explicit), Some(embedded)) if explicit != embedded => {
             return Err(TransactionError::InvalidAddress(
@@ -953,8 +972,8 @@ fn check_tapplet_amount(amount_u64: u64) -> Result<(), TransactionError> {
     Ok(())
 }
 
-/// A tapplet's pay ref is a bridge order id: a hyphenated UUID v4. The signer checks this too,
-/// but it runs in the webview.
+/// A private tapplet send's pay ref is a bridge order id: a hyphenated UUID v4.
+/// The signer checks this too, but it runs in the webview.
 fn check_tapplet_pay_ref(pay_ref: Option<&str>) -> Result<(), TransactionError> {
     let is_uuid_v4 = pay_ref.is_some_and(|p| {
         p.len() == 36
@@ -1195,6 +1214,10 @@ async fn pass_gates(
             is_burn: matches!(kind, SpendKind::Abandon { is_burn: true, .. }),
 
             fee_micro_minotari,
+            l2_visibility: match kind {
+                SpendKind::L2Send { visibility, .. } => Some(*visibility),
+                _ => None,
+            },
         })
         .await;
 
@@ -1484,6 +1507,7 @@ mod tests {
             destination: "otl_esm_addr".to_string(),
             account: "component_abc".to_string(),
             pay_ref: None,
+            visibility: L2TransferVisibility::Private,
         };
         assert_eq!(send.as_str(), "l2_send");
         assert_eq!(send.counterparty(), "otl_esm_addr");
@@ -1497,7 +1521,7 @@ mod tests {
         );
         assert!(matches!(
             send.pin_context(SendOrigin::App, 3, None, false),
-            PinPromptContext::L2Send { amount_micro_minotari: 3, ref destination, ref account, pay_ref: None, ref origin, fee_micro_minotari: None }
+            PinPromptContext::L2Send { amount_micro_minotari: 3, ref destination, ref account, pay_ref: None, ref origin, visibility: L2TransferVisibility::Private, fee_micro_minotari: None }
                 if destination == "otl_esm_addr" && account == "component_abc" && origin == "app"
         ));
     }
@@ -1508,11 +1532,30 @@ mod tests {
             destination: "otl_esm_addr".to_string(),
             account: "component_abc".to_string(),
             pay_ref: Some("bridge-ref".to_string()),
+            visibility: L2TransferVisibility::Private,
         };
         assert!(matches!(
             send.pin_context(SendOrigin::Tapplet, 3, None, false),
-            PinPromptContext::L2Send { pay_ref: Some(ref pay_ref), ref origin, .. }
+            PinPromptContext::L2Send { pay_ref: Some(ref pay_ref), ref origin, visibility: L2TransferVisibility::Private, .. }
                 if pay_ref == "bridge-ref" && origin == "tapplet"
+        ));
+    }
+
+    #[test]
+    fn l2_send_pin_prompt_carries_public_visibility() {
+        let send = SpendKind::L2Send {
+            destination: "otl_esm_addr".to_string(),
+            account: "component_abc".to_string(),
+            pay_ref: None,
+            visibility: L2TransferVisibility::Public,
+        };
+        assert!(matches!(
+            send.pin_context(SendOrigin::App, 5, None, false),
+            PinPromptContext::L2Send {
+                amount_micro_minotari: 5,
+                visibility: L2TransferVisibility::Public,
+                ..
+            }
         ));
     }
 
@@ -1965,9 +2008,13 @@ mod tests {
     #[test]
     fn l2_send_memo_carries_an_explicit_pay_ref() {
         let pay_ref = "0f8fad5b-d9cb-469f-a165-70867728950e";
-        let (shown, memo) = l2_send_memo(Some(pay_ref), &ootle_address())
-            .expect("valid pay ref")
-            .expect("a memo");
+        let (shown, memo) = l2_send_memo(
+            Some(pay_ref),
+            &ootle_address(),
+            L2TransferVisibility::Private,
+        )
+        .expect("valid pay ref")
+        .expect("a memo");
         assert_eq!(shown, pay_ref);
         assert_eq!(memo_pay_ref(&memo), pay_ref.as_bytes());
     }
@@ -1977,15 +2024,19 @@ mod tests {
         let embedded = DestinationTag::new_checked(b"from-address".as_slice()).expect("pay ref");
         let address = ootle_address().with_destination_tag(embedded);
 
-        let (shown, memo) = l2_send_memo(None, &address)
+        let (shown, memo) = l2_send_memo(None, &address, L2TransferVisibility::Private)
             .expect("no pay ref")
             .expect("a memo");
         assert_eq!(shown, "from-address");
         assert_eq!(memo_pay_ref(&memo), b"from-address");
 
-        let (_, same) = l2_send_memo(Some("from-address"), &address)
-            .expect("same pay ref")
-            .expect("a memo");
+        let (_, same) = l2_send_memo(
+            Some("from-address"),
+            &address,
+            L2TransferVisibility::Private,
+        )
+        .expect("same pay ref")
+        .expect("a memo");
         assert_eq!(memo_pay_ref(&same), b"from-address");
     }
 
@@ -1993,7 +2044,8 @@ mod tests {
     fn l2_send_memo_rejects_a_pay_ref_that_differs_from_the_address_one() {
         let embedded = DestinationTag::new_checked(b"from-address".as_slice()).expect("pay ref");
         let address = ootle_address().with_destination_tag(embedded);
-        let err = l2_send_memo(Some("explicit"), &address).expect_err("rejected");
+        let err = l2_send_memo(Some("explicit"), &address, L2TransferVisibility::Private)
+            .expect_err("rejected");
         assert!(matches!(err, TransactionError::InvalidAddress(_)));
     }
 
@@ -2007,7 +2059,7 @@ mod tests {
         ] {
             let embedded = DestinationTag::new_checked(bytes.clone()).expect("pay ref");
             let address = ootle_address().with_destination_tag(embedded);
-            let (shown, memo) = l2_send_memo(None, &address)
+            let (shown, memo) = l2_send_memo(None, &address, L2TransferVisibility::Private)
                 .expect("the recipient's bytes are sent")
                 .expect("a memo");
             assert_eq!(memo_pay_ref(&memo), bytes.as_slice());
@@ -2046,18 +2098,50 @@ mod tests {
 
     #[test]
     fn l2_send_memo_is_empty_without_any_pay_ref() {
-        assert!(l2_send_memo(None, &ootle_address()).expect("ok").is_none());
+        for visibility in [L2TransferVisibility::Private, L2TransferVisibility::Public] {
+            assert!(
+                l2_send_memo(None, &ootle_address(), visibility)
+                    .expect("ok")
+                    .is_none()
+            );
+        }
+    }
+
+    #[test]
+    fn public_l2_send_rejects_explicit_and_embedded_pay_refs() {
+        let embedded = DestinationTag::new_checked(b"bridge-order".as_slice()).expect("pay ref");
+        let tagged_address = ootle_address().with_destination_tag(embedded);
+        for (pay_ref, address) in [
+            (Some("bridge-order"), ootle_address()),
+            (None, tagged_address),
+        ] {
+            let err = l2_send_memo(pay_ref, &address, L2TransferVisibility::Public)
+                .expect_err("public send cannot carry a pay reference");
+            assert!(matches!(err, TransactionError::InvalidAddress(_)));
+        }
     }
 
     #[test]
     fn l2_send_memo_rejects_an_empty_or_oversized_pay_ref() {
         let too_long = "a".repeat(DestinationTag::MAX_LEN + 1);
         for pay_ref in ["", too_long.as_str()] {
-            let err = l2_send_memo(Some(pay_ref), &ootle_address()).expect_err("rejected");
+            let err = l2_send_memo(
+                Some(pay_ref),
+                &ootle_address(),
+                L2TransferVisibility::Private,
+            )
+            .expect_err("rejected");
             assert!(matches!(err, TransactionError::InvalidAddress(_)));
         }
         let longest = "a".repeat(DestinationTag::MAX_LEN);
-        assert!(l2_send_memo(Some(&longest), &ootle_address()).is_ok());
+        assert!(
+            l2_send_memo(
+                Some(&longest),
+                &ootle_address(),
+                L2TransferVisibility::Private
+            )
+            .is_ok()
+        );
     }
 
     // =========================================================================
