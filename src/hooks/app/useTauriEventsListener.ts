@@ -270,6 +270,9 @@ const useTauriEventsListener = () => {
                     case 'ClosePinDialog':
                         closePinPrompt(event.payload);
                         break;
+                    case 'PinCreated':
+                        useSecurityStore.setState({ pinCreatedPromptId: event.payload });
+                        break;
                     case 'UpdateGpuDevicesSettings':
                         handleGpuDevicesSettingsUpdated(event.payload);
                         break;

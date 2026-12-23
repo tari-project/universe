@@ -110,6 +110,7 @@ mod mining;
 mod mining_status_manager;
 mod mm_proxy_adapter;
 mod mm_proxy_manager;
+mod navigation_guard;
 mod network_utils;
 mod node;
 mod ootle;
@@ -419,7 +420,8 @@ fn main() {
         }))
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_cli::init())
-        .plugin(tauri_plugin_http::init());
+        .plugin(tauri_plugin_http::init())
+        .plugin(navigation_guard::init());
     #[cfg(feature = "test-mode")]
     let builder = builder.plugin(tauri_remote_ui::init());
     let app = builder
@@ -478,6 +480,7 @@ fn main() {
             commands::get_network,
             commands::get_seed_words,
             commands::get_tor_config,
+            commands::get_tor_entry_guards,
             commands::import_seed_words,
             commands::revert_to_internal_wallet,
             commands::log_web_message,
