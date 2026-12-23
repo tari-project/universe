@@ -1,7 +1,7 @@
 import { useTranslation } from 'react-i18next';
 
 import { NavWrapper, NavButton } from './styles.ts';
-import { useWalletStore } from '@app/store';
+import { useIsWalletSecurityMandatory, useWalletStore } from '@app/store';
 
 interface WalletActionsProps {
     section: string;
@@ -10,6 +10,7 @@ interface WalletActionsProps {
 export default function WalletActions({ section, setSection }: WalletActionsProps) {
     const { t } = useTranslation(['wallet', 'sidebar']);
     const isScanning = useWalletStore((s) => !s.wallet_scanning.is_initial_scan_complete);
+    const isSecurityMandatory = useIsWalletSecurityMandatory();
 
     return (
         <NavWrapper>
@@ -17,7 +18,7 @@ export default function WalletActions({ section, setSection }: WalletActionsProp
                 $isActive={section === 'send'}
                 aria-selected={section === 'send'}
                 onClick={() => setSection('send')}
-                disabled={isScanning}
+                disabled={isScanning || isSecurityMandatory}
                 data-testid="wallet-send-button"
             >
                 {t('tabs.send')}

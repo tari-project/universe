@@ -1,4 +1,6 @@
 import { create } from 'zustand';
+import { t } from 'i18next';
+import { addToast } from '@app/components/ToastStack/useToastStore';
 import { BackgroundNodeSyncUpdatePayload } from '@app/types/events-payloads';
 import { deepEqual } from '@app/utils/objectDeepEqual.ts';
 import { BaseNodeStatus } from '@app/types/app-status';
@@ -38,6 +40,17 @@ export const setNodeStoreState = (newState: Partial<NodeStoreState>) => {
 
 export const updateNodeType = (node_type: NodeType) => {
     setNodeStoreState({ ...initialState, node_type });
+};
+
+// The node fell back to TCP because Tor failed; keep the warning up until the user dismisses it.
+export const showTorFallbackToast = (reason: string) => {
+    addToast({
+        id: 'tor-fallback',
+        title: t('tor-unavailable-fallback', { ns: 'settings' }),
+        text: reason,
+        type: 'warning',
+        timeout: 24 * 60 * 60 * 1000, // ponytail: no sticky toast type; a day reads as sticky, stays under setTimeout's 2^31 ms cap
+    });
 };
 
 export const setTorEntryGuards = (tor_entry_guards: string[]) => {

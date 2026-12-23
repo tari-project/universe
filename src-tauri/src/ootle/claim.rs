@@ -267,10 +267,124 @@ pub fn mark_foreign(sdk: &OotleSdk, burns: &mut [L2Burn]) -> Result<(), anyhow::
     Ok(())
 }
 
+/// Tracks an auto-claim attempt for a burn commitment during the current unlock session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AutoClaimAttempt {
+    /// Submitted, or not taken yet, at L1 block `height`; tried again once the L2 is past
+    /// it. `errors` counts the attempts that failed for another reason.
+    RetryAfterBlock { height: u64, errors: u8 },
+    /// Failed too often, or rejected on L2; left for the manual Claim button.
+    Failed,
+}
+
+/// Auto-claim errors other than the L2 not having the burn yet (an indexer timeout, the
+/// checkpoints still behind the claim's epoch) that are retried before giving up.
+// ponytail: fixed count, one try per block; add backoff if indexer outages outlast it.
+const MAX_AUTO_CLAIM_ERRORS: u8 = 5;
+
+/// The attempt state after an auto-claim at L1 block `height` errored: one the L2 just
+/// can't take yet waits for the next block, anything else counts toward
+/// [`MAX_AUTO_CLAIM_ERRORS`].
+pub fn after_auto_claim_error(
+    previous: Option<AutoClaimAttempt>,
+    height: u64,
+    not_yet: bool,
+) -> AutoClaimAttempt {
+    let errors = match previous {
+        Some(AutoClaimAttempt::RetryAfterBlock { errors, .. }) => errors,
+        Some(AutoClaimAttempt::Failed) => return AutoClaimAttempt::Failed,
+        None => 0,
+    };
+    let errors = if not_yet { errors } else { errors + 1 };
+    if errors >= MAX_AUTO_CLAIM_ERRORS {
+        AutoClaimAttempt::Failed
+    } else {
+        AutoClaimAttempt::RetryAfterBlock { height, errors }
+    }
+}
+
+#[derive(Debug)]
+struct BurnNotYetClaimable(String);
+
+impl std::fmt::Display for BurnNotYetClaimable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for BurnNotYetClaimable {}
+
+/// True if `error` came from the L2 not having seen the burn's L1 block yet.
+pub fn is_not_yet_claimable_error(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| cause.is::<BurnNotYetClaimable>())
+}
+
 /// True if a claim was rejected because the burn's L1 block isn't synced into a
 /// claimable epoch yet, rather than because the claim is bad.
 fn is_burn_not_yet_claimable(reject: &RejectReason) -> bool {
     reject.execution_failure_code() == Some(ExecutionFailureCode::NotYetValid)
+}
+
+/// Claimable burns in `dir` the L2 at `epoch` can take (see [`ensure_claimable_in`]),
+/// that belong to one of this wallet's L2 accounts, have no claim already waiting on the
+/// network, and are due for an auto-claim attempt at L1 block `block_height`.
+pub fn ready_for_auto_claim(
+    sdk: &OotleSdk,
+    dir: &Path,
+    burns: &[L2Burn],
+    epoch: u64,
+    block_height: u64,
+    attempts: &HashMap<String, AutoClaimAttempt>,
+) -> Result<Vec<(String, String, BurnProof)>, anyhow::Error> {
+    let mut ready = Vec::new();
+    for burn in burns {
+        if burn.status != "claimable" {
+            continue;
+        }
+        match attempts.get(&burn.commitment) {
+            Some(AutoClaimAttempt::Failed) => continue,
+            Some(AutoClaimAttempt::RetryAfterBlock { height, .. }) if block_height <= *height => {
+                continue;
+            }
+            _ => {}
+        }
+        let Ok((file, proof)) = find_claimable(dir, &burn.commitment) else {
+            continue;
+        };
+        if epoch <= proof.mined_in_epoch {
+            continue;
+        }
+        if sdk
+            .accounts_api()
+            .get_account_by_public_key(&proof.account_key)
+            .optional()?
+            .is_none()
+        {
+            continue;
+        }
+        ready.push((burn.commitment.clone(), file, proof));
+    }
+    Ok(ready)
+}
+
+/// Updates `attempts` when a tracked claim settles on L2: an accepted claim clears its
+/// entry, a claim rejected because the L2 hasn't seen the burn yet keeps waiting for the
+/// next block, and any other rejection marks it failed so the manual Claim button takes
+/// over.
+pub fn record_claim_result(
+    attempts: &mut HashMap<String, AutoClaimAttempt>,
+    result: &L2ClaimResult,
+) {
+    let Some(commitment) = &result.commitment else {
+        return;
+    };
+    if result.accepted {
+        attempts.remove(commitment);
+    } else if !result.not_yet_claimable {
+        attempts.insert(commitment.clone(), AutoClaimAttempt::Failed);
+    } else {
+        // Keeps its entry and retries once the L2 is past the block it was submitted at.
+    }
 }
 
 /// The claimable proof for `commitment` and its file name.
@@ -595,6 +709,11 @@ pub async fn claim_burn(
         .await?
         .map_err(|e| anyhow!("The claim fee estimate failed: {e}"))?;
     if let Some(reason) = result.finalize.any_reject() {
+        if is_burn_not_yet_claimable(reason) {
+            return Err(
+                BurnNotYetClaimable(format!("The claim would be rejected: {reason}")).into(),
+            );
+        }
         if verified_claim_tombstone_exists(sdk, &proof).await? {
             mark_claimed(&proof_dir, &file_name);
             bail!("This burn has already been claimed on Layer 2: {reason}");
@@ -629,11 +748,12 @@ pub async fn claim_burn(
 /// its validators have the burn's L1 block. Before that the network rejects the claim.
 fn ensure_claimable_in(epoch: Epoch, mined_in_epoch: u64) -> Result<(), anyhow::Error> {
     if epoch.as_u64() <= mined_in_epoch {
-        bail!(
+        return Err(BurnNotYetClaimable(format!(
             "The L2 hasn't seen this burn yet. It's at epoch {} and can take the claim from epoch {}.",
             epoch.as_u64(),
             mined_in_epoch.saturating_add(1)
-        );
+        ))
+        .into());
     }
     Ok(())
 }
@@ -1388,5 +1508,158 @@ mod tests {
         assert!(!res.accepted);
         assert!(dir.join(&file).is_file());
         assert!(!dir.join(CLAIMED_DIR).join(&file).exists());
+    }
+
+    #[test]
+    fn auto_claim_selects_ready_own_burns_and_retries() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let store_dir = dir.path().join("store");
+        let proofs_dir = dir.path().join("proofs");
+        let url = url::Url::parse("http://127.0.0.1:1").expect("url");
+        let mut sdk =
+            super::super::open_sdk(&store_dir, Network::Esmeralda, vec![url], "test").expect("sdk");
+        sdk.initialize_cipher_seed(CipherSeedRestore::CreateNewIfRequired)
+            .expect("seed");
+        let default_key = hex::encode(
+            sdk.key_manager_api()
+                .derive_account_key_pair(0)
+                .expect("key")
+                .public_key
+                .as_bytes(),
+        );
+
+        let own_commitment = "11".repeat(32);
+        let foreign_commitment = "22".repeat(32);
+        let waiting_commitment = "33".repeat(32);
+        let abandoned_commitment = "44".repeat(32);
+        let proof_for = |commitment: &str, key: &str, epoch: u64| {
+            let mut json: serde_json::Value = serde_json::from_str(PROOF).expect("json");
+            json["claim_proof"]["output_proof"]["output"]["commitment"] = commitment.into();
+            json["claim_proof"]["burn_public_key"] = key.into();
+            json["mined_in_epoch"] = epoch.into();
+            json.to_string()
+        };
+        let own_file = format!("{default_key}-{own_commitment}.json");
+        write(
+            &proofs_dir,
+            &own_file,
+            &proof_for(&own_commitment, &default_key, 3),
+        );
+        write(
+            &proofs_dir,
+            &format!("{CLAIM_KEY}-{foreign_commitment}.json"),
+            &proof_for(&foreign_commitment, CLAIM_KEY, 3),
+        );
+        write(
+            &proofs_dir,
+            &format!("{default_key}-{waiting_commitment}.json"),
+            &proof_for(&waiting_commitment, &default_key, 5),
+        );
+
+        let mut abandoned = L2Burn::pending(abandoned_commitment, default_key.clone(), 1);
+        abandoned.status = "abandoned";
+        let mut burns = list_burns(&proofs_dir, vec![abandoned], &HashMap::new()).expect("burns");
+        mark_foreign(&sdk, &mut burns).expect("mark foreign");
+        let ready = |epoch, height, attempts: &HashMap<String, AutoClaimAttempt>| {
+            ready_for_auto_claim(&sdk, &proofs_dir, &burns, epoch, height, attempts)
+                .expect("ready")
+                .into_iter()
+                .map(|(commitment, ..)| commitment)
+                .collect::<Vec<_>>()
+        };
+
+        let mut attempts = HashMap::new();
+        // Before recovery creates the account, a pre-burn to the default key waits.
+        assert!(ready(4, 100, &attempts).is_empty());
+
+        sdk.accounts_api()
+            .create_next_account(Some("default"), true)
+            .expect("account");
+        // Not before the L2 is past the epoch the burn was mined in.
+        assert!(ready(3, 100, &attempts).is_empty());
+        assert_eq!(ready(4, 100, &attempts), [own_commitment.as_str()]);
+
+        // An in-flight claim in pending_claims.json prevents a duplicate submission.
+        let tx_id = TransactionId::from([5; 32]);
+        track(&proofs_dir, tx_id, Pending::Claim(own_file.clone()));
+        assert!(ready(4, 100, &attempts).is_empty());
+        untrack(&proofs_dir, tx_id);
+
+        // Not yet claimable: waits at the same block and retries on the next.
+        attempts.insert(
+            own_commitment.clone(),
+            after_auto_claim_error(None, 100, true),
+        );
+        record_claim_result(
+            &mut attempts,
+            &L2ClaimResult::new(
+                &Pending::Claim(own_file.clone()),
+                false,
+                Some("not yet".to_string()),
+                true,
+            ),
+        );
+        assert!(ready(4, 100, &attempts).is_empty());
+        assert_eq!(ready(4, 101, &attempts), [own_commitment.as_str()]);
+
+        // A rejection on L2 marks the burn failed so the manual Claim button serves as fallback.
+        record_claim_result(
+            &mut attempts,
+            &L2ClaimResult::new(
+                &Pending::Claim(own_file.clone()),
+                false,
+                Some("bad proof".to_string()),
+                false,
+            ),
+        );
+        assert_eq!(
+            attempts.get(&own_commitment),
+            Some(&AutoClaimAttempt::Failed)
+        );
+        assert!(ready(4, 110, &attempts).is_empty());
+        // The Claim button's lookup ignores auto-claim state, so the failed burn stays claimable by hand.
+        assert_eq!(
+            find_claimable(&proofs_dir, &own_commitment)
+                .expect("manual")
+                .0,
+            own_file
+        );
+        assert_eq!(ready(6, 110, &attempts), [waiting_commitment.as_str()]);
+    }
+
+    #[test]
+    fn auto_claim_errors_retry_until_there_are_too_many() {
+        // The L2 not having the burn yet never counts, however often it happens.
+        assert!(is_not_yet_claimable_error(
+            &ensure_claimable_in(Epoch(3), 3).expect_err("not yet")
+        ));
+        let mut state = None;
+        for _ in 0..2 * MAX_AUTO_CLAIM_ERRORS {
+            state = Some(after_auto_claim_error(state, 100, true));
+        }
+        assert_eq!(
+            state,
+            Some(AutoClaimAttempt::RetryAfterBlock {
+                height: 100,
+                errors: 0
+            })
+        );
+
+        // Anything else retries on later blocks until there have been too many.
+        let mut state = None;
+        for height in 0..u64::from(MAX_AUTO_CLAIM_ERRORS) - 1 {
+            state = Some(after_auto_claim_error(state, height, false));
+            assert_eq!(
+                state,
+                Some(AutoClaimAttempt::RetryAfterBlock {
+                    height,
+                    errors: u8::try_from(height + 1).expect("small"),
+                })
+            );
+        }
+        assert_eq!(
+            after_auto_claim_error(state, 200, false),
+            AutoClaimAttempt::Failed
+        );
     }
 }

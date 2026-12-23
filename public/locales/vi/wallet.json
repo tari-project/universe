@@ -335,7 +335,6 @@
       "foreign": "Đã gửi tới một khóa nhận mà ví này không nắm giữ",
       "rejected": "Yêu cầu nhận bị từ chối",
       "confirmed": "Yêu cầu nhận đã được xác nhận",
-      "not-yet-claimable": "L2 chưa thấy giao dịch đốt này. Trên esmeralda, L2 đi sau L1 100 khối, hãy thử lại sau một lúc.",
       "submitted": "Đã gửi yêu cầu nhận, đang chờ xác nhận",
       "failed": "Nhận thất bại",
       "approve": "Phê duyệt nhận",

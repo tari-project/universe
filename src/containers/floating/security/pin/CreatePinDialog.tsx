@@ -1,4 +1,4 @@
-import { respondToPin, useSecurityStore } from '@app/store/useSecurityStore.ts';
+import { respondToPin, useIsWalletSecurityMandatory, useSecurityStore } from '@app/store/useSecurityStore.ts';
 import { Dialog, DialogContent } from '@app/components/elements/dialog/Dialog.tsx';
 import { Header, Wrapper } from './styles.ts';
 import { useState } from 'react';
@@ -11,6 +11,7 @@ export default function CreatePinDialog() {
     const setModal = useSecurityStore((s) => s.setModal);
     const pinPromptId = useSecurityStore((s) => s.pinPromptId);
     const pinCreatedPromptId = useSecurityStore((s) => s.pinCreatedPromptId);
+    const isMandatory = useIsWalletSecurityMandatory();
 
     // The prompt this dialog answered. Sending the answer is only an emit; the PIN is set
     // once the backend reports PinCreated for this prompt (or closes the dialog on failure).
@@ -18,8 +19,12 @@ export default function CreatePinDialog() {
     const isOpen = modal === 'create_pin';
     const isSubmitting = submittedPromptId != null && submittedPromptId === pinPromptId;
     const showComplete = submittedPromptId != null && submittedPromptId === pinCreatedPromptId;
+    const isBlocking = isMandatory && !showComplete;
 
     function handleClose() {
+        if (isBlocking) {
+            return;
+        }
         void respondToPin();
         setSubmittedPromptId(null);
         setModal(null);
@@ -37,11 +42,11 @@ export default function CreatePinDialog() {
     );
 
     return (
-        <Dialog open={isOpen} onOpenChange={handleClose}>
+        <Dialog open={isOpen} onOpenChange={handleClose} disableClose={isBlocking}>
             <DialogContent variant="transparent">
                 <Wrapper>
                     <Header>
-                        <div /> <CloseButton onClick={handleClose} />
+                        <div /> {!isBlocking && <CloseButton onClick={handleClose} />}
                     </Header>
                     {markup}
                 </Wrapper>

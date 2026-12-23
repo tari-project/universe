@@ -335,7 +335,6 @@
       "foreign": "Dikirim ke kunci klaim yang tidak dimiliki dompet ini",
       "rejected": "Klaim ditolak",
       "confirmed": "Klaim dikonfirmasi",
-      "not-yet-claimable": "L2 belum melihat pembakaran ini. Di esmeralda, L2 tertinggal 100 blok dari L1, coba lagi nanti.",
       "submitted": "Klaim dikirim, menunggu konfirmasi",
       "failed": "Klaim gagal",
       "approve": "Setujui klaim",

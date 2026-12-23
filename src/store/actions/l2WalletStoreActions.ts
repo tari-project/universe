@@ -57,8 +57,7 @@ export const handleL2ClaimResult = (result: L2ClaimResult) => {
         addToast({ title: t('l2.claim.confirmed', { ns: 'wallet' }), type: 'success' });
         return;
     }
-    const text = result.not_yet_claimable ? t('l2.claim.not-yet-claimable', { ns: 'wallet' }) : result.reason;
-    addToast({ title: t('l2.claim.rejected', { ns: 'wallet' }), text: text ?? undefined, type: 'error' });
+    addToast({ title: t('l2.claim.rejected', { ns: 'wallet' }), text: result.reason ?? undefined, type: 'error' });
 };
 
 export const handleL2NetworkStats = (networkStats: L2NetworkStats) => {

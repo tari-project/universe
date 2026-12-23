@@ -347,7 +347,6 @@
       "foreign": "Wysłano na klucz odbioru, którego ten portfel nie posiada",
       "rejected": "Odbiór odrzucony",
       "confirmed": "Odbiór potwierdzony",
-      "not-yet-claimable": "L2 jeszcze nie widzi tego spalenia. W sieci esmeralda podąża za L1 z opóźnieniem 100 bloków, spróbuj ponownie za jakiś czas.",
       "submitted": "Odbiór przesłany, oczekiwanie na potwierdzenie",
       "failed": "Odbiór nie powiódł się",
       "approve": "Zatwierdź odbiór",
