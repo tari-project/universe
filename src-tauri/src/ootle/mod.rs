@@ -30,17 +30,18 @@
 //! stays locked, and nothing L2 runs, until the user unlocks it with the PIN.
 
 use std::{
+    collections::HashMap,
     future::Future,
     path::{Path, PathBuf},
     str::FromStr,
     sync::{
-        LazyLock,
+        Arc, LazyLock, Mutex as StdMutex, PoisonError,
         atomic::{AtomicBool, Ordering},
     },
 };
 
 use log::{error, info, warn};
-use r2d2_sqlite::rusqlite::{Connection, OpenFlags};
+use rusqlite::{Connection, OpenFlags};
 use tari_common::configuration::Network;
 use tari_common_types::seeds::mnemonic::{Mnemonic, MnemonicLanguage};
 use tari_crypto::tari_utilities::{ByteArray, SafePassword};
@@ -53,7 +54,7 @@ use tari_ootle_wallet_sdk::{
     cipher_seed::CipherSeedRestore,
     crypto::memo::Memo,
     local_key_store::LocalKeyStore,
-    models::{BalanceChangeSource, EpochBirthday, WalletEvent},
+    models::{AccountWithAddress, BalanceChangeSource, EpochBirthday, WalletEvent},
 };
 use tari_ootle_wallet_sdk_services::{
     Shutdown, ShutdownSignal,
@@ -85,7 +86,7 @@ use zeroize::Zeroizing;
 
 use crate::{
     configs::{
-        config_core::{ConfigCore, check_ootle_indexer_network_lenient},
+        config_core::{ConfigCore, check_ootle_indexers_network_lenient},
         trait_config::ConfigImpl,
     },
     credential_manager::CredentialManager,
@@ -108,6 +109,7 @@ mod state;
 
 pub use claim::{BurnProof, L2Burn, L2ClaimResult};
 pub use network_stats::L2NetworkStats;
+pub use send::{Conversion, L2TransferVisibility};
 pub use state::L2WalletState;
 use state::SeedSource;
 
@@ -146,6 +148,7 @@ static INSTANCE: LazyLock<OotleWalletManager> = LazyLock::new(|| OotleWalletMana
     locked: AtomicBool::new(false),
     found: tokio::sync::Notify::new(),
     lifecycle: Mutex::new(None),
+    auto_claims: StdMutex::new(HashMap::new()),
 });
 
 pub struct OotleWalletManager {
@@ -169,6 +172,8 @@ pub struct OotleWalletManager {
     /// services run on them, and an unlock after that phase stopped (a restart whose new
     /// phase has not found the store yet) is refused.
     lifecycle: Mutex<Option<(TaskTracker, PhaseSignal)>>,
+    /// Per-commitment auto-claim state for the current unlock session.
+    auto_claims: StdMutex<HashMap<String, claim::AutoClaimAttempt>>,
 }
 
 impl OotleWalletManager {
@@ -249,7 +254,8 @@ impl OotleWalletManager {
         check_l2_allowed(
             Network::get_current_or_user_setting_or_default(),
             PinManager::pin_locked().await,
-        )?;
+        )
+        .await?;
         let pin = PinManager::get_validated_pin(app_handle, Some(PinPromptContext::L2Unlock))
             .await
             .map_err(wallet_error)?;
@@ -259,7 +265,7 @@ impl OotleWalletManager {
     /// Has the user create a PIN and opens L2 with it, so turning L2 on from a wallet with
     /// no PIN asks for the PIN once. Refused on unsupported networks.
     pub async fn create_pin_and_enable(app_handle: &AppHandle) -> Result<(), TransactionError> {
-        check_l2_allowed(Network::get_current_or_user_setting_or_default(), true)?;
+        check_l2_allowed(Network::get_current_or_user_setting_or_default(), true).await?;
         let pin = InternalWallet::create_pin(app_handle)
             .await
             .map_err(wallet_error)?;
@@ -311,7 +317,8 @@ impl OotleWalletManager {
         check_l2_allowed(
             Network::get_current_or_user_setting_or_default(),
             PinManager::pin_locked().await,
-        )?;
+        )
+        .await?;
         let mut sdk = started_sdk().await?;
         PinManager::get_validated_pin_if_defined(app_handle, Some(PinPromptContext::L2SeedExport))
             .await
@@ -335,7 +342,8 @@ impl OotleWalletManager {
         check_l2_allowed(
             Network::get_current_or_user_setting_or_default(),
             PinManager::pin_locked().await,
-        )?;
+        )
+        .await?;
         let words = parse_seed_words(&seed_words)?;
         let pin = PinManager::get_validated_pin(app_handle, Some(PinPromptContext::L2SeedImport))
             .await
@@ -364,7 +372,8 @@ impl OotleWalletManager {
         check_l2_allowed(
             Network::get_current_or_user_setting_or_default(),
             PinManager::pin_locked().await,
-        )?;
+        )
+        .await?;
         let wallet_id = InternalWallet::tari_wallet_details()
             .await
             .ok_or_else(|| TransactionError::WalletError("No L1 wallet found".to_string()))?
@@ -400,7 +409,8 @@ impl OotleWalletManager {
         check_l2_allowed(
             Network::get_current_or_user_setting_or_default(),
             PinManager::pin_locked().await,
-        )?;
+        )
+        .await?;
         if let Some(sdk) = INSTANCE.sdk.lock().await.clone() {
             return state::build_state(&sdk).map_err(wallet_error);
         }
@@ -416,14 +426,16 @@ impl OotleWalletManager {
         check_l2_allowed(
             Network::get_current_or_user_setting_or_default(),
             PinManager::pin_locked().await,
-        )?;
+        )
+        .await?;
         let sdk = started_sdk().await?;
         let monitor = account_monitor().await?;
         let scanner = utxo_scanner().await?;
-        refresh_accounts(&sdk, &monitor, &scanner).await?;
+        let refreshed = refresh_accounts(&sdk, &monitor, &scanner).await;
+        // Emit even when one account failed, so the ones that refreshed still show.
         let next = state::build_state(&sdk).map_err(wallet_error)?;
         EventsEmitter::emit_l2_wallet_state(next.clone()).await;
-        Ok(next)
+        refreshed.map(|()| next)
     }
 
     /// The public key the default account gets (account key index 0), derived locally so a
@@ -442,56 +454,104 @@ impl OotleWalletManager {
     }
 
     /// Sends `amount` micro XTR from `account` (a component address) to `destination`,
-    /// with `memo` on the output, once the user enters their PIN, and returns the L2 transaction id. The caller has
-    /// already passed the send gate.
+    /// with `visibility` and `memo` on the output, once the user enters their PIN, and
+    /// returns the L2 transaction id. The caller has already passed the send gate.
     pub async fn send_xtr(
         app_handle: &AppHandle,
         account: &str,
         destination: OotleAddress,
         amount: u64,
+        visibility: L2TransferVisibility,
         memo: Option<Memo>,
         pin_context: PinPromptContext,
     ) -> Result<String, TransactionError> {
         let sdk = started_sdk().await?;
         let transactions = transaction_service().await?;
-        let account = ComponentAddress::from_str(account)
-            .map_err(wallet_error)
-            .and_then(|component| {
-                sdk.accounts_api()
-                    .get_account_by_address(&component)
-                    .map_err(wallet_error)
-            })?;
+        let account = wallet_account(&sdk, account)?;
 
+        let output = send::transfer_output(destination, amount, visibility, memo);
         let approve_fee = async |fee| approve_l2_fee(app_handle, pin_context, fee).await;
-        let id = send::send_xtr(
-            &sdk,
-            &transactions,
-            account,
-            destination,
-            amount,
-            memo,
-            approve_fee,
-        )
-        .await
-        .map_err(|e| TransactionError::WalletError(format!("L2 send failed: {e}")))?;
+        let id = send::send_xtr(&sdk, &transactions, account, output, approve_fee)
+            .await
+            .map_err(|e| TransactionError::WalletError(format!("L2 send failed: {e}")))?;
         info!(target: LOG_TARGET, "L2 send submitted: {id}");
         emit_state(&sdk).await;
         Ok(id.to_string())
     }
 
-    /// Points the open wallet at `indexer`. Every indexer call builds its client from the
-    /// SDK's shared endpoint, and the finalization stream resubscribes there when its
-    /// connection drops, so nothing restarts and the store stays unlocked. A closed store
-    /// picks the URL up from the config when it opens.
-    pub async fn set_indexer_url(indexer: Url) {
+    /// The Ootle address of the wallet's own account `account` (a component address), for
+    /// the PIN prompt of a conversion. Fails for an account this wallet doesn't hold.
+    pub async fn account_address(account: &str) -> Result<String, TransactionError> {
+        let sdk = started_sdk().await?;
+        Ok(wallet_account(&sdk, account)?.address().to_string())
+    }
+
+    /// Shields or unshields `amount` micro XTR of `account`'s own funds once the user enters
+    /// their PIN, and returns the L2 transaction id. The caller has already passed the send
+    /// gate.
+    pub async fn convert_xtr(
+        app_handle: &AppHandle,
+        account: &str,
+        conversion: Conversion,
+        amount: u64,
+        pin_context: PinPromptContext,
+    ) -> Result<String, TransactionError> {
+        let sdk = started_sdk().await?;
+        let transactions = transaction_service().await?;
+        let account = wallet_account(&sdk, account)?;
+
+        let approve_fee = async |fee| approve_l2_fee(app_handle, pin_context, fee).await;
+        let id = send::convert_xtr(
+            &sdk,
+            &transactions,
+            account,
+            conversion,
+            amount,
+            approve_fee,
+        )
+        .await
+        .map_err(|e| {
+            TransactionError::WalletError(format!("L2 {} failed: {e}", conversion.as_str()))
+        })?;
+        info!(target: LOG_TARGET, "L2 {} submitted: {id}", conversion.as_str());
+        emit_state(&sdk).await;
+        Ok(id.to_string())
+    }
+
+    /// The most of `account`'s funds a `conversion` can move once it pays its own fee, in
+    /// micro XTR. The caller holds the send gate permit, so no spend builds alongside the
+    /// dry run.
+    pub async fn max_conversion(
+        account: &str,
+        conversion: Conversion,
+    ) -> Result<u64, TransactionError> {
+        let sdk = started_sdk().await?;
+        let transactions = transaction_service().await?;
+        let account = wallet_account(&sdk, account)?;
+        send::max_conversion(&sdk, &transactions, account, conversion)
+            .await
+            .map_err(|e| {
+                TransactionError::WalletError(format!(
+                    "Couldn't work out the most you can {}: {e}",
+                    conversion.as_str()
+                ))
+            })
+    }
+
+    /// Points the open wallet at `indexers`. The active indexer stays active if it is
+    /// among them, otherwise the SDK picks one at random. Every indexer call builds its
+    /// client from the SDK's shared endpoint, and the finalization stream resubscribes
+    /// there when its connection drops, so nothing restarts and the store stays unlocked.
+    /// A closed store picks the URLs up from the config when it opens.
+    pub async fn set_indexer_urls(indexers: Vec<Url>) {
         if let Some(sdk) = INSTANCE.sdk.lock().await.as_ref() {
-            match sdk
-                .get_network_interface()
-                .set_endpoints(vec![indexer.clone()])
-            {
-                Ok(()) => info!(target: LOG_TARGET, "L2 wallet now uses indexer {indexer}"),
+            let network = sdk.get_network_interface();
+            match network.set_endpoints(indexers) {
+                Ok(()) => {
+                    info!(target: LOG_TARGET, "L2 wallet now uses indexer {}", network.get_endpoint())
+                }
                 Err(e) => {
-                    warn!(target: LOG_TARGET, "Could not switch the L2 wallet to indexer {indexer}: {e}")
+                    warn!(target: LOG_TARGET, "Could not switch the L2 wallet's indexers: {e}")
                 }
             }
         }
@@ -503,7 +563,8 @@ impl OotleWalletManager {
         check_l2_allowed(
             Network::get_current_or_user_setting_or_default(),
             PinManager::pin_locked().await,
-        )?;
+        )
+        .await?;
         let mut burns = listed_burns().await?;
         claim::mark_foreign(&started_sdk().await?, &mut burns).map_err(wallet_error)?;
         Ok(burns)
@@ -561,8 +622,8 @@ async fn open_and_start(pin: &tari_utilities::SafePassword) -> Result<(), Transa
         return Ok(());
     }
     let store_dir = found_store_dir().await?;
-    let (network, indexer_url) = network_and_indexer().await?;
-    check_ootle_indexer_network_lenient(&indexer_url, network)
+    let (network, indexer_urls) = network_and_indexer().await?;
+    check_ootle_indexers_network_lenient(&indexer_urls, network)
         .await
         .map_err(wallet_error)?;
     let secret = keyring_secret()?;
@@ -583,7 +644,7 @@ async fn open_and_start(pin: &tari_utilities::SafePassword) -> Result<(), Transa
             open_enabled_store(
                 &store_dir,
                 network,
-                indexer_url,
+                indexer_urls,
                 &seed,
                 &secret,
                 pin_str,
@@ -604,16 +665,16 @@ async fn open_and_start(pin: &tari_utilities::SafePassword) -> Result<(), Transa
                 restore_store(
                     &store_dir,
                     network,
-                    indexer_url.clone(),
+                    indexer_urls.clone(),
                     &password,
                     &seed_words,
                     &owner,
                 )
                 .map_err(wallet_error)?;
-                open_sdk(&store_dir, network, indexer_url, &password).map_err(wallet_error)?
+                open_sdk(&store_dir, network, indexer_urls, &password).map_err(wallet_error)?
             } else {
                 let mut sdk =
-                    open_sdk(&store_dir, network, indexer_url, &password).map_err(wallet_error)?;
+                    open_sdk(&store_dir, network, indexer_urls, &password).map_err(wallet_error)?;
                 sdk.initialize_cipher_seed(CipherSeedRestore::FromSeedWords(&seed_words))
                     .map_err(wallet_error)?;
                 sdk
@@ -661,8 +722,8 @@ async fn replace_store(
     owner: &str,
     password: &str,
 ) -> Result<(), TransactionError> {
-    let (network, indexer_url) = network_and_indexer().await?;
-    check_ootle_indexer_network_lenient(&indexer_url, network)
+    let (network, indexer_urls) = network_and_indexer().await?;
+    check_ootle_indexers_network_lenient(&indexer_urls, network)
         .await
         .map_err(wallet_error)?;
 
@@ -677,7 +738,7 @@ async fn replace_store(
         .await;
     OotleWalletManager::close_database(_lifecycle).await;
     let result = match words {
-        Some(words) => restore_store(store_dir, network, indexer_url, password, words, owner),
+        Some(words) => restore_store(store_dir, network, indexer_urls, password, words, owner),
         None => std::fs::remove_dir_all(store_dir).map_err(Into::into),
     };
     SetupManager::get_instance()
@@ -706,16 +767,17 @@ async fn found_store_dir() -> Result<PathBuf, TransactionError> {
         .ok_or_else(not_started)
 }
 
-/// The network and its indexer. Local store recovery must also work offline.
-async fn network_and_indexer() -> Result<(Network, Url), TransactionError> {
-    let indexer_url = ConfigCore::content()
-        .await
-        .ootle_indexer_url()
-        .clone()
-        .ok_or_else(|| TransactionError::Disabled("No Ootle indexer configured".to_string()))?;
+/// The network and its indexers. Local store recovery must also work offline.
+async fn network_and_indexer() -> Result<(Network, Vec<Url>), TransactionError> {
+    let indexer_urls = ConfigCore::content().await.ootle_indexer_urls();
+    if indexer_urls.is_empty() {
+        return Err(TransactionError::Disabled(
+            "No Ootle indexer configured".to_string(),
+        ));
+    }
     Ok((
         Network::get_current_or_user_setting_or_default(),
-        indexer_url,
+        indexer_urls,
     ))
 }
 
@@ -773,7 +835,7 @@ fn decipher_words(seed: &[u8], password: &str) -> Result<Option<SeedWords>, anyh
 fn open_enabled_store(
     store_dir: &Path,
     network: Network,
-    indexer_url: Url,
+    indexer_urls: Vec<Url>,
     seed: &[u8],
     secret: &str,
     pin: &str,
@@ -795,14 +857,14 @@ fn open_enabled_store(
         restore_store(
             store_dir,
             network,
-            indexer_url.clone(),
+            indexer_urls.clone(),
             &password,
             &words,
             &owner,
         )?;
         info!(target: LOG_TARGET, "L2 store rebuilt from its seed words onto the current schema, the keyring secret and the PIN");
     }
-    open_sdk(store_dir, network, indexer_url, &password)
+    open_sdk(store_dir, network, indexer_urls, &password)
 }
 
 /// What the panel gets while the store is not open: enabled and locked, or not enabled.
@@ -843,7 +905,7 @@ fn not_started() -> TransactionError {
 fn restore_store(
     store_dir: &Path,
     network: Network,
-    indexer_url: Url,
+    indexer_urls: Vec<Url>,
     password: &str,
     words: &SeedWords,
     owner: &str,
@@ -853,7 +915,7 @@ fn restore_store(
     if had_old {
         std::fs::rename(store_dir, &old_dir)?;
     }
-    let result = create_store(store_dir, network, indexer_url, password, words, owner);
+    let result = create_store(store_dir, network, indexer_urls, password, words, owner);
     if result.is_err() {
         if let Err(e) = std::fs::remove_dir_all(store_dir) {
             warn!(target: LOG_TARGET, "Could not remove the unfinished L2 store: {e}");
@@ -898,12 +960,12 @@ fn recover_store_swap(store_dir: &Path) -> Result<(), anyhow::Error> {
 fn create_store(
     store_dir: &Path,
     network: Network,
-    indexer_url: Url,
+    indexer_urls: Vec<Url>,
     password: &str,
     words: &SeedWords,
     owner: &str,
 ) -> Result<(), anyhow::Error> {
-    let mut sdk = open_sdk(store_dir, network, indexer_url, password)?;
+    let mut sdk = open_sdk(store_dir, network, indexer_urls, password)?;
     sdk.initialize_cipher_seed(CipherSeedRestore::FromSeedWords(words))?;
     std::fs::write(store_dir.join(L1_WALLET_ID_FILE), owner)?;
     Ok(())
@@ -954,16 +1016,99 @@ async fn listed_burns() -> Result<Vec<L2Burn>, TransactionError> {
 
 /// A new burn or proof file is an L1 side change, so no wallet event reports it. Sends
 /// the L2 state when the burn list changed since `last`, which makes the panel refetch
-/// its burns.
-async fn emit_state_on_new_burns(sdk: &OotleSdk, last: &mut Option<Vec<L2Burn>>) {
-    match listed_burns().await {
-        Ok(burns) => {
-            if last.as_ref() != Some(&burns) {
-                *last = Some(burns);
-                emit_state(sdk).await;
-            }
+/// its burns, and automatically submits claims for burns the L2 can take.
+async fn poll_burns(
+    sdk: &OotleSdk,
+    transactions: &TransactionServiceHandle,
+    last: &mut Option<Vec<L2Burn>>,
+    stats: Option<&L2NetworkStats>,
+) {
+    let mut burns = match listed_burns().await {
+        Ok(burns) => burns,
+        Err(e) => {
+            warn!(target: LOG_TARGET, "Could not list burns to L2: {e}");
+            return;
         }
-        Err(e) => warn!(target: LOG_TARGET, "Could not list burns to L2: {e}"),
+    };
+    if last.as_ref() != Some(&burns) {
+        *last = Some(burns.clone());
+        emit_state(sdk).await;
+    }
+    let Some(stats) = stats else {
+        return;
+    };
+    if let Err(e) = claim::mark_foreign(sdk, &mut burns) {
+        warn!(target: LOG_TARGET, "Could not check burn claim keys: {e}");
+        return;
+    }
+    auto_claim_burns(sdk, transactions, &burns, stats.epoch, stats.block_height).await;
+}
+
+/// Automatically claims burns that belong to one of this wallet's L2 accounts once the L2
+/// is past their epoch, skipping the PIN prompt: the fee comes out of the user's own burn.
+/// A claim that errors is retried on the next block, a few times unless the L2 just can't
+/// take it yet; a burn that keeps failing stays for the manual Claim button.
+async fn auto_claim_burns(
+    sdk: &OotleSdk,
+    transactions: &TransactionServiceHandle,
+    burns: &[L2Burn],
+    epoch: u64,
+    block_height: u64,
+) {
+    let proof_dir = match burn_proofs_dir() {
+        Ok(dir) => dir,
+        Err(e) => {
+            warn!(target: LOG_TARGET, "Could not resolve burn proofs dir: {e}");
+            return;
+        }
+    };
+    let ready = {
+        let attempts = INSTANCE
+            .auto_claims
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        claim::ready_for_auto_claim(sdk, &proof_dir, burns, epoch, block_height, &attempts)
+    };
+    let ready = match ready {
+        Ok(ready) => ready,
+        Err(e) => {
+            warn!(target: LOG_TARGET, "Could not check burns for auto-claim: {e}");
+            return;
+        }
+    };
+    for (commitment, file_name, proof) in ready {
+        let Ok(permit) = crate::wallet::send_gate::try_exclusive_permit() else {
+            break;
+        };
+        let result = claim::claim_burn(sdk, transactions, proof, file_name, async |_| Ok(())).await;
+        drop(permit);
+        let state = {
+            let mut attempts = INSTANCE
+                .auto_claims
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            let state = match &result {
+                Ok(id) => {
+                    info!(target: LOG_TARGET, "L2 auto-claim submitted: {id}");
+                    claim::AutoClaimAttempt::RetryAfterBlock {
+                        height: block_height,
+                        errors: 0,
+                    }
+                }
+                Err(e) => {
+                    let previous = attempts.get(&commitment).copied();
+                    let not_yet = claim::is_not_yet_claimable_error(e);
+                    let state = claim::after_auto_claim_error(previous, block_height, not_yet);
+                    warn!(target: LOG_TARGET, "L2 auto-claim failed, {state:?}: {e}");
+                    state
+                }
+            };
+            attempts.insert(commitment, state);
+            state
+        };
+        if result.is_ok() || state == claim::AutoClaimAttempt::Failed {
+            emit_state(sdk).await;
+        }
     }
 }
 
@@ -1007,24 +1152,41 @@ async fn refresh_accounts(
     let total = accounts_api.count().map_err(wallet_error)?;
     let count = usize::try_from(total).map_err(wallet_error)?;
     let accounts = accounts_api.get_many(0, count).map_err(wallet_error)?;
+    // Accounts refresh independently, like the monitor's own scan: one failure must not
+    // hold back the rest. The first error is returned once every account has been tried.
+    let mut first_err = None;
     for account in accounts {
         let component = *account.component_address();
-        monitor
-            .refresh_account(component)
+        if let Err(e) = refresh_account(sdk, monitor, scanner, component).await {
+            warn!(target: LOG_TARGET, "Could not refresh L2 account {component}: {e}");
+            first_err.get_or_insert(e);
+        }
+    }
+    first_err.map_or(Ok(()), Err)
+}
+
+async fn refresh_account(
+    sdk: &OotleSdk,
+    monitor: &AccountMonitorHandle,
+    scanner: &UtxoScannerHandle,
+    component: ComponentAddress,
+) -> Result<(), TransactionError> {
+    monitor
+        .refresh_account(component)
+        .await
+        .map_err(wallet_error)?;
+    let resources: std::collections::HashSet<_> = sdk
+        .accounts_api()
+        .get_associated_stealth_resources(&component)
+        .map_err(wallet_error)?
+        .into_iter()
+        .chain(std::iter::once(STEALTH_TARI_RESOURCE_ADDRESS))
+        .collect();
+    for resource in resources {
+        scanner
+            .scan(component, resource)
             .await
             .map_err(wallet_error)?;
-        let resources: std::collections::HashSet<_> = accounts_api
-            .get_associated_stealth_resources(&component)
-            .map_err(wallet_error)?
-            .into_iter()
-            .chain(std::iter::once(STEALTH_TARI_RESOURCE_ADDRESS))
-            .collect();
-        for resource in resources {
-            scanner
-                .scan(component, resource)
-                .await
-                .map_err(wallet_error)?;
-        }
     }
     Ok(())
 }
@@ -1086,7 +1248,7 @@ fn claim_store_for(store_dir: &Path, l1_wallet_id: &str) -> Result<bool, anyhow:
 fn open_sdk(
     store_dir: &Path,
     network: Network,
-    indexer_url: Url,
+    indexer_urls: Vec<Url>,
     password: &str,
 ) -> Result<OotleSdk, anyhow::Error> {
     std::fs::create_dir_all(store_dir)?;
@@ -1098,7 +1260,8 @@ fn open_sdk(
         // Spelled out: an upstream default change must not quietly downgrade to Trust.
         indexer_trust: IndexerTrust::Verify,
     };
-    let indexer = IndexerRestApiNetworkInterface::new(indexer_url);
+    // The SDK starts on one of the indexers at random and fails over to the next.
+    let indexer = IndexerRestApiNetworkInterface::init(indexer_urls)?;
     let sdk = OotleSdk::initialize_with_local_key_store(
         store,
         indexer,
@@ -1123,6 +1286,14 @@ async fn approve_l2_fee(
 
 fn wallet_error(e: impl std::fmt::Display) -> TransactionError {
     TransactionError::WalletError(e.to_string())
+}
+
+/// The wallet's own account at `account` (a component address).
+fn wallet_account(sdk: &OotleSdk, account: &str) -> Result<AccountWithAddress, TransactionError> {
+    let component = ComponentAddress::from_str(account).map_err(wallet_error)?;
+    sdk.accounts_api()
+        .get_account_by_address(&component)
+        .map_err(wallet_error)
 }
 
 fn ootle_network(network: Network) -> OotleNetwork {
@@ -1181,15 +1352,21 @@ fn upsert_genesis_resources(sdk: &OotleSdk) -> Result<(), anyhow::Error> {
     Ok(())
 }
 
-/// Spawns the wallet services the way tari_walletd does, minus the template monitor,
-/// automatic burn claiming and the wasm optimizer. They run on the tracker of the wallet
-/// phase that found the store so they stop with the L1 wallet.
+/// Spawns the wallet services the way tari_walletd does, minus the template monitor
+/// and the wasm optimizer. They run on the tracker of the wallet phase that found the
+/// store so they stop with the L1 wallet.
 async fn start_services(
     sdk: &OotleSdk,
     needs_recovery: bool,
     tracker: TaskTracker,
     mut phase_signal: PhaseSignal,
 ) -> Result<(), anyhow::Error> {
+    INSTANCE
+        .auto_claims
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clear();
+
     // The SDK services take the crates.io tari shutdown signal, so relay the phase's one to it.
     let shutdown = Shutdown::new();
     let signal = shutdown.to_signal();
@@ -1198,15 +1375,16 @@ async fn start_services(
         shutdown.trigger();
     });
 
-    let network = Network::get_current_or_user_setting_or_default();
-    let poll = network_stats::poll(sdk.clone(), network);
-    spawn_service(&tracker, &signal, "network poller", poll);
-
     let notify = INSTANCE.notify.clone();
     let state_events_rx = notify.subscribe();
     let (transactions, handle) =
         TransactionService::new(notify.clone(), sdk.clone(), signal.clone());
-    *INSTANCE.transactions.lock().await = Some(handle);
+    *INSTANCE.transactions.lock().await = Some(handle.clone());
+
+    let network = Network::get_current_or_user_setting_or_default();
+    let poll_wake = Arc::new(tokio::sync::Notify::new());
+    let poll = network_stats::poll(sdk.clone(), handle, network, poll_wake.clone());
+    spawn_service(&tracker, &signal, "network poller", poll);
 
     let (scanner, scanner_handle) =
         StealthUtxoScannerWorker::new(sdk.clone(), notify.clone()).spawn();
@@ -1253,6 +1431,7 @@ async fn start_services(
         spawn_service(&tracker, &signal, "account recovery", async move {
             scanner.scan().await;
             emit_state(&sdk).await;
+            poll_wake.notify_one();
             Ok(())
         });
     }
@@ -1338,9 +1517,20 @@ fn record_stealth_balance_event(sdk: &OotleSdk, event: &WalletEvent) -> Result<(
     Ok(())
 }
 
-/// Tells the frontend how tracked claims and sends ended.
+/// Tells the frontend how tracked claims and sends ended. A claim rejected only because
+/// the L2 hasn't seen the burn yet is retried on the next block rather than surfacing an error.
 async fn emit_results(results: impl IntoIterator<Item = L2ClaimResult>) {
     for result in results {
+        claim::record_claim_result(
+            &mut INSTANCE
+                .auto_claims
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+            &result,
+        );
+        if result.not_yet_claimable {
+            continue;
+        }
         EventsEmitter::emit_l2_claim_result(result).await;
     }
 }
@@ -1388,7 +1578,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("temp dir");
         let store_dir = dir.path().join("ootle-wallet");
         let url = Url::parse("http://127.0.0.1:1").expect("url");
-        let mut sdk = open_sdk(&store_dir, Network::Esmeralda, url, "test").expect("sdk");
+        let mut sdk = open_sdk(&store_dir, Network::Esmeralda, vec![url], "test").expect("sdk");
         sdk.initialize_cipher_seed(CipherSeedRestore::CreateNewIfRequired)
             .expect("enabled seed");
         let shutdown = Shutdown::new();
@@ -1456,13 +1646,12 @@ mod tests {
     fn recovered_utxo_history_is_recorded_before_state_is_built() {
         let dir = tempfile::tempdir().expect("temp dir");
         let url = Url::parse("http://127.0.0.1:1").expect("url");
-        let mut sdk = open_sdk(dir.path(), Network::Esmeralda, url, "test").expect("sdk");
+        let mut sdk = open_sdk(dir.path(), Network::Esmeralda, vec![url], "test").expect("sdk");
         sdk.initialize_cipher_seed(CipherSeedRestore::CreateNewIfRequired)
             .expect("seed");
-        let key = sdk.key_manager_api().next_account_address().expect("key");
         let account = sdk
             .accounts_api()
-            .create_account(Some("default"), true, key)
+            .create_next_account(Some("default"), true)
             .expect("account");
         let output = StealthOutputModel {
             owner_account: *account.component_address(),
@@ -1517,7 +1706,7 @@ mod tests {
     fn test_default_claim_public_key_matches_account_index_zero() {
         let dir = tempfile::tempdir().expect("temp dir");
         let url = Url::parse("http://127.0.0.1:1").expect("url");
-        let mut sdk = open_sdk(dir.path(), Network::Esmeralda, url, "test").expect("sdk");
+        let mut sdk = open_sdk(dir.path(), Network::Esmeralda, vec![url], "test").expect("sdk");
         sdk.initialize_cipher_seed(CipherSeedRestore::CreateNewIfRequired)
             .expect("seed");
 
@@ -1528,11 +1717,14 @@ mod tests {
         assert_eq!(default_claim_public_key(&sdk).expect("claim key"), key);
 
         // The account the wallet creates for key index 0 has exactly this public key.
-        let address = sdk.key_manager_api().next_account_address().expect("key");
-        assert_eq!(address.owner_key_id, KeyId::derived(KeyBranch::Account, 0));
-        sdk.accounts_api()
-            .create_account(Some("default"), true, address)
+        let account = sdk
+            .accounts_api()
+            .create_next_account(Some("default"), true)
             .expect("account");
+        assert_eq!(
+            account.account.owner_key_id,
+            Some(KeyId::derived(KeyBranch::Account, 0))
+        );
         let state = state::build_state(&sdk).expect("state");
         assert_eq!(state.accounts[0].public_key, key);
     }
@@ -1543,14 +1735,16 @@ mod tests {
         let store_dir = dir.path().join("esmeralda");
         let url = Url::parse("http://127.0.0.1:1").expect("url");
         let enabled = |store_dir: &Path| {
-            let sdk = open_sdk(store_dir, Network::Esmeralda, url.clone(), "test").expect("sdk");
+            let sdk =
+                open_sdk(store_dir, Network::Esmeralda, vec![url.clone()], "test").expect("sdk");
             sdk.config_api()
                 .exists(ConfigKey::CipherSeed)
                 .expect("exists")
         };
 
         assert!(!claim_store_for(&store_dir, "first").expect("claim"));
-        let mut sdk = open_sdk(&store_dir, Network::Esmeralda, url.clone(), "test").expect("sdk");
+        let mut sdk =
+            open_sdk(&store_dir, Network::Esmeralda, vec![url.clone()], "test").expect("sdk");
         sdk.initialize_cipher_seed(CipherSeedRestore::CreateNewIfRequired)
             .expect("seed");
         drop(sdk);
@@ -1579,7 +1773,8 @@ mod tests {
 
         // A seed made by the current wallet, to put into a v0.44 store.
         let new_dir = dir.path().join("new");
-        let mut sdk = open_sdk(&new_dir, Network::Esmeralda, url.clone(), &password).expect("sdk");
+        let mut sdk =
+            open_sdk(&new_dir, Network::Esmeralda, vec![url.clone()], &password).expect("sdk");
         sdk.initialize_cipher_seed(CipherSeedRestore::CreateNewIfRequired)
             .expect("seed");
         let words = words_of(&mut sdk);
@@ -1636,7 +1831,7 @@ mod tests {
         let mut sdk = open_enabled_store(
             &store_dir,
             Network::Esmeralda,
-            url,
+            vec![url],
             &seed,
             &secret,
             &pin,
@@ -1660,7 +1855,7 @@ mod tests {
         let url = Url::parse("http://127.0.0.1:1").expect("url");
         let stored_words = |store_dir: &Path| {
             let mut sdk =
-                open_sdk(store_dir, Network::Esmeralda, url.clone(), "test").expect("sdk");
+                open_sdk(store_dir, Network::Esmeralda, vec![url.clone()], "test").expect("sdk");
             sdk.load_seed_words()
                 .expect("load")
                 .map(|w| w.join(" ").reveal().clone())
@@ -1676,7 +1871,7 @@ mod tests {
             restore_store(
                 &store_dir,
                 Network::Esmeralda,
-                url.clone(),
+                vec![url.clone()],
                 "test",
                 words,
                 owner,
@@ -1752,7 +1947,7 @@ mod tests {
         let url = Url::parse("http://127.0.0.1:1").expect("url");
         let stored_words = |store_dir: &Path| {
             let mut sdk =
-                open_sdk(store_dir, Network::Esmeralda, url.clone(), "test").expect("sdk");
+                open_sdk(store_dir, Network::Esmeralda, vec![url.clone()], "test").expect("sdk");
             sdk.load_seed_words()
                 .expect("load")
                 .map(|w| w.join(" ").reveal().clone())
@@ -1762,7 +1957,8 @@ mod tests {
         };
 
         assert!(!claim_store_for(&store_dir, "first").expect("claim"));
-        let mut sdk = open_sdk(&store_dir, Network::Esmeralda, url.clone(), "test").expect("sdk");
+        let mut sdk =
+            open_sdk(&store_dir, Network::Esmeralda, vec![url.clone()], "test").expect("sdk");
         sdk.initialize_cipher_seed(CipherSeedRestore::CreateNewIfRequired)
             .expect("seed");
         let old = sdk.load_seed_words().expect("load").expect("words");
@@ -1786,7 +1982,7 @@ mod tests {
         restore_store(
             &store_dir,
             Network::Esmeralda,
-            url.clone(),
+            vec![url.clone()],
             "test",
             &new,
             IMPORTED_SEED,
@@ -1807,7 +2003,7 @@ mod tests {
         restore_store(
             &store_dir,
             Network::Esmeralda,
-            url.clone(),
+            vec![url.clone()],
             "test",
             &old,
             "second",
@@ -1841,7 +2037,7 @@ mod tests {
             let store_dir = dir.path().join(name);
             assert!(stored_seed(&store_dir).expect("no store").is_none());
             let mut sdk =
-                open_sdk(&store_dir, Network::Esmeralda, url.clone(), legacy).expect("sdk");
+                open_sdk(&store_dir, Network::Esmeralda, vec![url.clone()], legacy).expect("sdk");
             assert!(stored_seed(&store_dir).expect("empty store").is_none());
             sdk.initialize_cipher_seed(CipherSeedRestore::CreateNewIfRequired)
                 .expect("seed");
@@ -1858,7 +2054,7 @@ mod tests {
             open_enabled_store(
                 &store_dir,
                 Network::Esmeralda,
-                url.clone(),
+                vec![url.clone()],
                 &seed,
                 &secret,
                 &pin,
@@ -1874,7 +2070,7 @@ mod tests {
             open_enabled_store(
                 &store_dir,
                 Network::Esmeralda,
-                url.clone(),
+                vec![url.clone()],
                 seed,
                 secret,
                 pin,
@@ -1918,7 +2114,7 @@ mod tests {
         let lost_store = |name: &str, owner: &str| {
             let store_dir = dir.path().join(name);
             let mut sdk =
-                open_sdk(&store_dir, Network::Esmeralda, url.clone(), "lost").expect("sdk");
+                open_sdk(&store_dir, Network::Esmeralda, vec![url.clone()], "lost").expect("sdk");
             sdk.initialize_cipher_seed(CipherSeedRestore::CreateNewIfRequired)
                 .expect("seed");
             drop(sdk);
@@ -1933,7 +2129,7 @@ mod tests {
         let mut sdk = open_enabled_store(
             &store_dir,
             Network::Esmeralda,
-            url.clone(),
+            vec![url.clone()],
             &seed,
             &secret,
             &pin,
@@ -1959,7 +2155,7 @@ mod tests {
             open_enabled_store(
                 &store_dir,
                 Network::Esmeralda,
-                url.clone(),
+                vec![url.clone()],
                 &seed,
                 &secret,
                 &pin,
@@ -1995,7 +2191,7 @@ mod tests {
             dir.path(),
             Network::get_current_or_user_setting_or_default(),
         );
-        let mut sdk = open_sdk(&store_dir, Network::Esmeralda, url, "old").expect("sdk");
+        let mut sdk = open_sdk(&store_dir, Network::Esmeralda, vec![url], "old").expect("sdk");
         sdk.initialize_cipher_seed(CipherSeedRestore::CreateNewIfRequired)
             .expect("seed");
         drop(sdk);
@@ -2029,12 +2225,11 @@ mod tests {
     fn parse_address_takes_only_valid_addresses_for_this_network() {
         let dir = tempfile::tempdir().expect("temp dir");
         let url = Url::parse("http://127.0.0.1:1").expect("url");
-        let mut sdk = open_sdk(dir.path(), Network::Esmeralda, url, "test").expect("sdk");
+        let mut sdk = open_sdk(dir.path(), Network::Esmeralda, vec![url], "test").expect("sdk");
         sdk.initialize_cipher_seed(CipherSeedRestore::CreateNewIfRequired)
             .expect("seed");
-        let key = sdk.key_manager_api().next_account_address().expect("key");
         sdk.accounts_api()
-            .create_account(Some("default"), true, key)
+            .create_next_account(Some("default"), true)
             .expect("account");
         let state = state::build_state(&sdk).expect("state");
         let address = state.accounts[0].address.clone();
@@ -2061,7 +2256,7 @@ mod tests {
 
         let dir = tempfile::tempdir().expect("temp dir");
         let url = Url::parse("http://127.0.0.1:1").expect("url");
-        let mut sdk = open_sdk(dir.path(), Network::Esmeralda, url, "test").expect("sdk");
+        let mut sdk = open_sdk(dir.path(), Network::Esmeralda, vec![url], "test").expect("sdk");
         sdk.initialize_cipher_seed(CipherSeedRestore::CreateNewIfRequired)
             .expect("seed");
 
@@ -2086,9 +2281,8 @@ mod tests {
         );
 
         // With an account present, refresh asks the monitor and surfaces service shutdown.
-        let key = sdk.key_manager_api().next_account_address().expect("key");
         sdk.accounts_api()
-            .create_account(Some("default"), true, key)
+            .create_next_account(Some("default"), true)
             .expect("account");
         assert!(matches!(
             refresh_accounts(&sdk, &monitor_handle, &scanner_handle).await,

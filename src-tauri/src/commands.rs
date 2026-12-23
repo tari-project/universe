@@ -26,7 +26,7 @@ use crate::auto_launcher::AutoLauncher;
 use crate::binaries::{Binaries, BinaryResolver};
 use crate::configs::config_core::{
     AirdropTokens, ConfigCore, ConfigCoreContent, canonicalise_ootle_indexer_url,
-    check_ootle_indexer_network,
+    check_ootle_indexers_network,
 };
 use crate::configs::config_mining::{
     ConfigMining, ConfigMiningContent, MiningModeType, PauseOnBatteryModeState,
@@ -54,7 +54,7 @@ use crate::mining::pools::gpu_pool_manager::GpuPoolManager;
 use crate::network_utils::NetworkExt;
 use crate::node::node_adapter::BaseNodeStatus;
 use crate::node::node_manager::NodeType;
-use crate::ootle::{L2Burn, L2WalletState, OotleWalletManager};
+use crate::ootle::{Conversion, L2Burn, L2TransferVisibility, L2WalletState, OotleWalletManager};
 use crate::pin::PinManager;
 use crate::release_notes::ReleaseNotes;
 use crate::setup::setup_manager::{SetupManager, SetupPhase};
@@ -64,15 +64,15 @@ use crate::systemtray_manager::{SystemTrayEvents, SystemTrayManager};
 use crate::tapplets::interface::ActiveTapplet;
 use crate::tapplets::tapplet_server::start_tapplet;
 use crate::tasks_tracker::TasksTrackers;
-use crate::tor_adapter::TorConfig;
+use crate::tor_adapter::{TorConfig, normalize_bridge_line};
 use crate::utils::address_utils::verify_send;
 use crate::utils::app_flow_utils::FrontendReadyChannel;
 use crate::wallet::minotari_wallet::MinotariWalletManager;
 use crate::wallet::minotari_wallet::{BurnReceipt, SendReceipt, StalledTransaction};
 use crate::wallet::send_gate::{
-    EffectivePaymentId, GatedBurnRequest, GatedL2SendRequest, GatedSendRequest, SendOrigin,
-    gated_abandon, gated_burn, gated_l2_claim, gated_l2_send, gated_send,
-    resolve_effective_payment_id,
+    EffectivePaymentId, GatedBurnRequest, GatedL2ConvertRequest, GatedL2SendRequest,
+    GatedSendRequest, SendOrigin, gated_abandon, gated_burn, gated_l2_claim, gated_l2_convert,
+    gated_l2_send, gated_send, max_l2_conversion, resolve_effective_payment_id,
 };
 use crate::wallet::wallet_types::TariAddressVariants;
 use crate::{LOG_TARGET_APP_LOGIC, UniverseAppState, airdrop};
@@ -288,6 +288,18 @@ pub async fn exit_application(
     Ok(())
 }
 
+/// Extracts obfs4 bridge lines from the bridges.torproject.org HTML page.
+/// The page HTML-escapes the lines (`+` in `cert=` becomes `&#43;`), so they
+/// are decoded here. Otherwise Tor rejects the cert and never bootstraps.
+fn parse_tor_bridges_html(html: &str) -> Result<Vec<String>, String> {
+    let re = Regex::new(r"obfs4.*?<br/>").map_err(|e| e.to_string())?;
+    Ok(re
+        .find_iter(html)
+        .map(|m| normalize_bridge_line(m.as_str().trim_end_matches("<br/>")))
+        .filter(|bridge| !bridge.is_empty())
+        .collect())
+}
+
 #[tauri::command]
 pub async fn fetch_tor_bridges() -> Result<Vec<String>, String> {
     let timer = Instant::now();
@@ -298,11 +310,7 @@ pub async fn fetch_tor_bridges() -> Result<Vec<String>, String> {
         .await
         .map_err(|e| e.to_string())?;
 
-    let re = Regex::new(r"obfs4.*?<br/>").map_err(|e| e.to_string())?;
-    let bridges: Vec<String> = re
-        .find_iter(&res_html)
-        .map(|m| m.as_str().trim_end_matches(" <br/>").to_string())
-        .collect();
+    let bridges = parse_tor_bridges_html(&res_html)?;
     info!(target: LOG_TARGET_APP_LOGIC, "Fetched default bridges: {bridges:?}");
     if timer.elapsed() > MAX_ACCEPTABLE_COMMAND_TIME {
         warn!(target: LOG_TARGET_APP_LOGIC, "fetch_default_tor_bridges took too long: {:?}", timer.elapsed());
@@ -531,6 +539,25 @@ pub async fn get_tor_config(
         warn!(target: LOG_TARGET_APP_LOGIC, "get_tor_config took too long: {:?}", timer.elapsed());
     }
     Ok(tor_config)
+}
+
+/// Reads the current entry guards from Tor's control port. The Tor debug panel calls
+/// this when it opens, so it shows the guards Tor is using now rather than the ones
+/// read once at startup (Tor picks new guards after a restart).
+#[tauri::command]
+pub async fn get_tor_entry_guards(
+    state: tauri::State<'_, UniverseAppState>,
+) -> Result<Vec<String>, String> {
+    let timer = Instant::now();
+    let entry_guards = state
+        .tor_manager
+        .get_entry_guards()
+        .await
+        .map_err(|e| e.to_string())?;
+    if timer.elapsed() > MAX_ACCEPTABLE_COMMAND_TIME {
+        warn!(target: LOG_TARGET_APP_LOGIC, "get_tor_entry_guards took too long: {:?}", timer.elapsed());
+    }
+    Ok(entry_guards)
 }
 
 #[tauri::command]
@@ -1896,6 +1923,7 @@ pub async fn l2_send(
     account: String,
     destination: String,
     amount: String,
+    visibility: Option<L2TransferVisibility>,
 ) -> Result<String, String> {
     info!(target: LOG_TARGET_APP_LOGIC, "[l2_send] called");
     gated_l2_send(GatedL2SendRequest {
@@ -1906,20 +1934,22 @@ pub async fn l2_send(
         destination,
         account,
         pay_ref: None,
+        visibility: visibility.unwrap_or_default(),
     })
     .await
     .map_err(|e| e.to_string())
 }
 
 /// [`l2_send`] for the tapplet signer only, so the send gate and the PIN prompt show the
-/// bridge tapplet asked for it. The in-app UI never calls this.
+/// tapplet asked for it. The in-app UI never calls this.
 #[tauri::command]
 pub async fn l2_send_from_tapplet(
     app_handle: tauri::AppHandle,
     account: String,
     destination: String,
     amount: String,
-    pay_ref: String,
+    pay_ref: Option<String>,
+    visibility: Option<L2TransferVisibility>,
 ) -> Result<String, String> {
     gated_l2_send(GatedL2SendRequest {
         origin: SendOrigin::Tapplet,
@@ -1928,10 +1958,61 @@ pub async fn l2_send_from_tapplet(
         amount,
         destination,
         account,
-        pay_ref: Some(pay_ref),
+        pay_ref,
+        visibility: visibility.unwrap_or_default(),
     })
     .await
     .map_err(|e| e.to_string())
+}
+
+/// Move XTR from an L2 account's revealed balance to its confidential one. Refused without
+/// a PIN; with one, the PIN prompt is the gate. Returns the L2 transaction id.
+#[tauri::command]
+pub async fn l2_shield(
+    app_handle: tauri::AppHandle,
+    account: String,
+    amount: String,
+) -> Result<String, String> {
+    info!(target: LOG_TARGET_APP_LOGIC, "[l2_shield] called");
+    l2_convert(app_handle, account, amount, Conversion::Shield).await
+}
+
+/// Move XTR from an L2 account's confidential balance to its revealed one. Refused without
+/// a PIN; with one, the PIN prompt is the gate. Returns the L2 transaction id.
+#[tauri::command]
+pub async fn l2_unshield(
+    app_handle: tauri::AppHandle,
+    account: String,
+    amount: String,
+) -> Result<String, String> {
+    info!(target: LOG_TARGET_APP_LOGIC, "[l2_unshield] called");
+    l2_convert(app_handle, account, amount, Conversion::Unshield).await
+}
+
+async fn l2_convert(
+    app_handle: tauri::AppHandle,
+    account: String,
+    amount: String,
+    conversion: Conversion,
+) -> Result<String, String> {
+    gated_l2_convert(GatedL2ConvertRequest {
+        app_handle,
+        request_id: SendOrigin::App.new_request_id(),
+        conversion,
+        amount,
+        account,
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// The most an L2 account can shield or unshield once the fee is paid, in micro XTR, for
+/// the Max button. Signs nothing.
+#[tauri::command]
+pub async fn l2_max_conversion(account: String, conversion: Conversion) -> Result<u64, String> {
+    max_l2_conversion(account, conversion)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 /// Checks an L2 address before the send form lets the user review it.
@@ -1942,30 +2023,43 @@ pub fn l2_validate_address(address: String) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-/// Point the L2 wallet at another indexer, or back at the network default when `url` is
-/// blank. Applies to the running wallet straight away. Returns the URL now in use, which
-/// is None off networks with a default when the override is cleared.
+/// Point the L2 wallet at another set of indexers, or back at the network default when
+/// `urls` has no non-blank entry. Applies to the running wallet straight away. Returns the
+/// URLs now in use, which are empty off networks with a default when the override is
+/// cleared.
 #[tauri::command]
-pub async fn set_ootle_indexer_url(url: String) -> Result<Option<String>, String> {
-    info!(target: LOG_TARGET_APP_LOGIC, "[set_ootle_indexer_url] called");
-    let url = url.trim();
-    let custom = if url.is_empty() {
-        None
-    } else {
-        let indexer = canonicalise_ootle_indexer_url(url).map_err(|e| e.to_string())?;
-        check_ootle_indexer_network(&indexer, Network::get_current_or_user_setting_or_default())
-            .await
-            .map_err(|e| e.to_string())?;
-        Some(indexer)
-    };
-    ConfigCore::update_field(ConfigCoreContent::set_ootle_indexer_url, custom)
+pub async fn set_ootle_indexer_urls(urls: Vec<String>) -> Result<Vec<String>, String> {
+    info!(target: LOG_TARGET_APP_LOGIC, "[set_ootle_indexer_urls] called");
+    let custom = custom_ootle_indexer_urls(&urls)?;
+    check_ootle_indexers_network(&custom, Network::get_current_or_user_setting_or_default())
         .await
         .map_err(|e| e.to_string())?;
-    let resolved = ConfigCore::content().await.ootle_indexer_url();
-    if let Some(indexer) = resolved.clone() {
-        OotleWalletManager::set_indexer_url(indexer).await;
+    ConfigCore::update_field(ConfigCoreContent::set_ootle_indexer_urls, custom)
+        .await
+        .map_err(|e| e.to_string())?;
+    let resolved = ConfigCore::content().await.ootle_indexer_urls();
+    if !resolved.is_empty() {
+        OotleWalletManager::set_indexer_urls(resolved.clone()).await;
     }
-    Ok(resolved.map(String::from))
+    Ok(resolved.into_iter().map(String::from).collect())
+}
+
+/// Canonicalises the non-blank `urls`, rejecting any that canonicalise to one already
+/// listed so the user hears about it instead of the entry silently vanishing.
+fn custom_ootle_indexer_urls(urls: &[String]) -> Result<Vec<url::Url>, String> {
+    let mut custom: Vec<url::Url> = Vec::new();
+    for url in urls
+        .iter()
+        .map(|url| url.trim())
+        .filter(|url| !url.is_empty())
+    {
+        let indexer = canonicalise_ootle_indexer_url(url).map_err(|e| e.to_string())?;
+        if custom.contains(&indexer) {
+            return Err(format!("{indexer} is already in the list"));
+        }
+        custom.push(indexer);
+    }
+    Ok(custom)
 }
 
 /// Everything the L2 panel shows: accounts, XTR balances and history.
@@ -2451,7 +2545,7 @@ pub async fn set_seed_backed_up() -> Result<(), String> {
 
 /*
  ********** TAPPLETS SECTION **********
-*/
+ */
 
 #[tauri::command]
 pub async fn launch_builtin_tapplet() -> Result<ActiveTapplet, String> {
@@ -2839,7 +2933,40 @@ pub async fn set_custom_node_directory(path: String) -> Result<(), InvokeError> 
 
 #[cfg(test)]
 mod tests {
-    use super::canonicalise_remote_base_node_address;
+    use super::{
+        canonicalise_remote_base_node_address, custom_ootle_indexer_urls, parse_tor_bridges_html,
+    };
+
+    #[test]
+    fn test_custom_ootle_indexer_urls_duplicate_after_canonicalising_is_rejected() {
+        let err = custom_ootle_indexer_urls(&[
+            "https://indexer.example".to_string(),
+            "https://indexer.example/".to_string(),
+        ])
+        .expect_err("duplicate indexer accepted");
+        assert!(err.contains("https://indexer.example/"), "{err}");
+        assert!(err.contains("already in the list"), "{err}");
+    }
+
+    #[test]
+    fn test_custom_ootle_indexer_urls_blanks_skipped_and_distinct_kept_in_order() {
+        let urls = custom_ootle_indexer_urls(&[
+            " https://b.example ".to_string(),
+            "   ".to_string(),
+            String::new(),
+            "http://a.example:18300".to_string(),
+        ])
+        .expect("distinct indexers");
+        assert_eq!(
+            urls.into_iter().map(String::from).collect::<Vec<_>>(),
+            ["https://b.example/", "http://a.example:18300/"]
+        );
+    }
+
+    #[test]
+    fn test_custom_ootle_indexer_urls_invalid_url_is_rejected() {
+        assert!(custom_ootle_indexer_urls(&["ftp://indexer.example".to_string()]).is_err());
+    }
 
     fn reset_fixture() -> tempfile::TempDir {
         let dir = tempfile::tempdir().expect("reset directory");
@@ -2998,6 +3125,29 @@ mod tests {
     #[test]
     fn unparseable_input_is_rejected() {
         assert!(canonicalise_remote_base_node_address("not a valid url at all").is_err());
+    }
+
+    #[test]
+    fn test_parse_tor_bridges_html_decodes_entities() {
+        // Shape of https://bridges.torproject.org/bridges?transport=obfs4 as of 2026-11-08.
+        let html = "<div id=\"bridgelines\" class=\"bridge-lines\">\n\
+            obfs4 192.0.2.10:9130 920AF4E8BADEBDC1A5028F358E6BB2AB3D6041CE cert=gZLc7n2wlqPERLq3Z3i8cOplNfk84GO5blFVgLAQiC3TwLcaRzXgvvh0aU&#43;Zb6La9BIWfQ iat-mode=0 <br/>\n\
+            obfs4 198.51.100.20:26536 6D1780FF3CD756D2047A8E0C73F39D80B5343CD6 cert=JHZQbpmd0ChW/O&#43;NHvaEx8monxmEJV&#43;IUgAxgWbM/lOS7&#43;QO5RPPWOXqk&#43;N0kWjbZSajNA iat-mode=0 <br/>\n\
+            </div>";
+        let bridges = parse_tor_bridges_html(html).expect("parse bridges");
+        assert_eq!(
+            bridges,
+            vec![
+                "obfs4 192.0.2.10:9130 920AF4E8BADEBDC1A5028F358E6BB2AB3D6041CE cert=gZLc7n2wlqPERLq3Z3i8cOplNfk84GO5blFVgLAQiC3TwLcaRzXgvvh0aU+Zb6La9BIWfQ iat-mode=0",
+                "obfs4 198.51.100.20:26536 6D1780FF3CD756D2047A8E0C73F39D80B5343CD6 cert=JHZQbpmd0ChW/O+NHvaEx8monxmEJV+IUgAxgWbM/lOS7+QO5RPPWOXqk+N0kWjbZSajNA iat-mode=0",
+            ]
+        );
+    }
+
+    #[test]
+    fn test_parse_tor_bridges_html_without_bridges_is_empty() {
+        let bridges = parse_tor_bridges_html("<html><body>captcha</body></html>").expect("parse");
+        assert!(bridges.is_empty());
     }
 
     #[test]

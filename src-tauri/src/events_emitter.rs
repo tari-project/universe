@@ -268,6 +268,20 @@ impl EventsEmitter {
         }
     }
 
+    pub async fn emit_tor_fallback(reason: String) {
+        let _unused = FrontendReadyChannel::current().wait_for_ready().await;
+        let event = Event {
+            event_type: EventType::TorFallback,
+            payload: reason,
+        };
+        if let Err(e) = Self::get_app_handle()
+            .await
+            .emit(BACKEND_STATE_UPDATE, event)
+        {
+            error!(target: LOG_TARGET_APP_LOGIC, "Failed to emit TorFallback event: {e:?}");
+        }
+    }
+
     pub async fn emit_tor_entry_guards(guards: Vec<String>) {
         let _unused = FrontendReadyChannel::current().wait_for_ready().await;
         let event = Event {
@@ -796,6 +810,20 @@ impl EventsEmitter {
             .emit(BACKEND_STATE_UPDATE, event)
         {
             error!(target: LOG_TARGET_APP_LOGIC, "Failed to emit ClosePinDialog event: {e:?}");
+        }
+    }
+
+    /// Tells the create-PIN dialog of prompt `id` that its PIN is now set.
+    pub async fn emit_pin_created(id: u64) {
+        let event = Event {
+            event_type: EventType::PinCreated,
+            payload: id,
+        };
+        if let Err(e) = Self::get_app_handle()
+            .await
+            .emit(BACKEND_STATE_UPDATE, event)
+        {
+            error!(target: LOG_TARGET_APP_LOGIC, "Failed to emit PinCreated event: {e:?}");
         }
     }
     pub async fn emit_update_gpu_devices_settings(payload: GpuDevicesSettingsByMiner) {

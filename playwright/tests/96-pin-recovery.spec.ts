@@ -9,8 +9,8 @@ import type { Page } from '@playwright/test';
  * PIN re-creation and forgot-PIN recovery — the guards added in #3361 on
  * the paths where the app itself can destroy the only copy of a seed.
  *
- * Runs AFTER `95-security-pin` (which sets the PIN to TEST_PIN, the state
- * every test here needs) and BEFORE `98-wallet-import` (which replaces the
+ * Runs AFTER `95-security-pin` (with the TEST_PIN created in 01-wallet-integrity)
+ * and BEFORE `98-wallet-import` (which replaces the
  * active wallet). Serial: each test leaves the PIN the next one expects,
  * and the last test puts it back to TEST_PIN so 98 and 99 still work.
  *

@@ -3,6 +3,7 @@ import { sel } from '../helpers/selectors';
 import { openSettingsTab, setToggleState } from '../helpers/settings';
 import { McpClient, waitForMcpUp, waitForMcpDown } from '../helpers/mcp-client';
 import { waitForMiningReady, waitForMiningActive, waitForMiningStopped } from '../helpers/wait-for';
+import { answerPinPrompt, TEST_PIN } from '../helpers/pin';
 import type { Page } from '@playwright/test';
 
 const MCP_PORT = 19222;
@@ -19,9 +20,7 @@ async function waitForServerStatus(page: Page, pattern: RegExp, timeout = 30_000
  * process — while asserting the in-app settings UI stays truthful.
  *
  * Serial: the flow enables the server once, captures the token, and later
- * steps depend on it. No PIN exists yet (the PIN spec runs last), so
- * token reveal works without a gate here; the gated variants live in
- * 95-security-pin.
+ * steps depend on it. Token reveal uses the PIN created before mining.
  */
 test.describe.serial('MCP Server', () => {
   let token = '';
@@ -47,10 +46,12 @@ test.describe.serial('MCP Server', () => {
     expect(redacted).toContain('•');
   });
 
-  test('reveal and copy expose the full bearer token (no PIN set yet)', async ({ appPage: page }) => {
+  test('reveal and copy expose the full bearer token after PIN verification', async ({ appPage: page }) => {
     await openSettingsTab(page, 'mcp');
 
     await page.locator(sel.mcp.tokenReveal).click({ timeout: 10_000 });
+    await page.locator(sel.pin.input).waitFor({ state: 'visible', timeout: 15_000 });
+    await answerPinPrompt(page, TEST_PIN);
     const tokenValue = page.locator(sel.mcp.tokenValue);
     await expect(tokenValue).toHaveText(/^tu_[A-Za-z0-9_-]{16,}$/, { timeout: 15_000 });
     token = ((await tokenValue.textContent()) ?? '').trim();

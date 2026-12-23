@@ -24,16 +24,18 @@
 //!
 //! Every caller that can move funds (the `send_one_sided_to_stealth_address` Tauri
 //! command used by the in-app send flow and by the tapplet bridge, the MCP
-//! `send_transaction` tool, the `burn_to_l2` command, the `l2_send` command and the
-//! `l2_claim_burn` command) goes through the same gates: [`gated_send`], [`gated_burn`],
-//! [`gated_l2_send`] and [`gated_l2_claim`] share [`pass_gates`]. Two user-facing gates exist:
+//! `send_transaction` tool, the `burn_to_l2` command, the `l2_send` command, the
+//! `l2_claim_burn` command and the `l2_shield` / `l2_unshield` commands) goes through the
+//! same gates: [`gated_send`], [`gated_burn`], [`gated_l2_send`], [`gated_l2_claim`] and
+//! [`gated_l2_convert`] share [`pass_gates`]. Two user-facing gates exist:
 //!
 //! * **PIN** — when a PIN is configured it is requested (and validated, with lockout on
 //!   repeated failures) by [`crate::internal_wallet::InternalWallet::get_signing_wallet`],
 //!   which [`crate::wallet::minotari_wallet::MinotariWalletManager::send_one_sided_transaction`]
 //!   and [`crate::wallet::minotari_wallet::MinotariWalletManager::burn_to_l2`] call
 //!   before they create (and so lock the inputs of) the transaction, and
-//!   [`crate::ootle::OotleWalletManager::send_xtr`] and
+//!   [`crate::ootle::OotleWalletManager::send_xtr`],
+//!   [`crate::ootle::OotleWalletManager::convert_xtr`] and
 //!   [`crate::ootle::OotleWalletManager::claim_burn`] ask for it before they build the L2
 //!   transaction. That is the real
 //!   gate: a script running in the webview does not know the PIN. The prompt carries a
@@ -64,7 +66,7 @@ use crate::events::McpTransactionConfirmationPayload;
 use crate::events::PinPromptContext;
 use crate::events_emitter::EventsEmitter;
 use crate::mcp::rate_limiter::TransactionRateLimiter;
-use crate::ootle::OotleWalletManager;
+use crate::ootle::{Conversion, L2TransferVisibility, OotleWalletManager};
 use crate::pin::{PinCancelled, PinManager};
 use crate::wallet::minotari_wallet::transaction::parse_destination_address;
 use crate::wallet::minotari_wallet::{
@@ -256,6 +258,19 @@ pub struct GatedL2SendRequest {
     pub account: String,
     /// Pay reference for the recipient, UTF-8, at most 64 bytes.
     pub pay_ref: Option<String>,
+    /// Whether the transfer output is private (stealth) or public (revealed).
+    pub visibility: L2TransferVisibility,
+}
+
+/// A shield or unshield of one of the wallet's own L2 accounts. Only the in-app UI can ask
+/// for one, so the origin is always [`SendOrigin::App`].
+pub struct GatedL2ConvertRequest {
+    pub app_handle: tauri::AppHandle,
+    pub request_id: String,
+    pub conversion: Conversion,
+    pub amount: String,
+    /// Component address of the L2 account whose funds move.
+    pub account: String,
 }
 
 /// What is being spent, in the terms the user has to approve it in.
@@ -272,9 +287,17 @@ pub enum SpendKind {
         account: String,
         /// The pay reference the output carries, as text.
         pay_ref: Option<String>,
+        visibility: L2TransferVisibility,
     },
     L2Claim {
         commitment: String,
+    },
+    /// Moving the account's own funds between its revealed and confidential balances.
+    L2Convert {
+        conversion: Conversion,
+        account: String,
+        /// The account's own Ootle address, shown where a send shows the recipient.
+        address: String,
     },
     /// Giving up stalled send or burn `tx_id`, which hands its inputs back.
     Abandon {
@@ -292,6 +315,14 @@ impl SpendKind {
             SpendKind::Burn { .. } => "burn",
             SpendKind::L2Send { .. } => "l2_send",
             SpendKind::L2Claim { .. } => "l2_claim",
+            SpendKind::L2Convert {
+                conversion: Conversion::Shield,
+                ..
+            } => "l2_shield",
+            SpendKind::L2Convert {
+                conversion: Conversion::Unshield,
+                ..
+            } => "l2_unshield",
             SpendKind::Abandon { .. } => "abandon",
         }
     }
@@ -299,12 +330,14 @@ impl SpendKind {
     /// The counterparty shown to the user: the address for a send, the L2 claim key
     /// for a burn. A burn has no recipient, and the claim key is the only thing that
     /// can ever get the funds back, so that is what the user must be asked to check. A
-    /// claim shows the commitment of the burn being claimed.
+    /// claim shows the commitment of the burn being claimed, a conversion the account's own
+    /// address.
     pub fn counterparty(&self) -> &str {
         match self {
             SpendKind::Send { destination } | SpendKind::L2Send { destination, .. } => destination,
             SpendKind::Burn { claim_public_key } => claim_public_key,
             SpendKind::L2Claim { commitment } => commitment,
+            SpendKind::L2Convert { address, .. } => address,
             SpendKind::Abandon { tx_id, .. } => tx_id,
         }
     }
@@ -334,17 +367,39 @@ impl SpendKind {
                 destination,
                 account,
                 pay_ref,
+                visibility,
             } => PinPromptContext::L2Send {
                 amount_micro_minotari,
                 destination: destination.clone(),
                 account: account.clone(),
                 pay_ref: pay_ref.clone(),
                 origin: origin.as_str().to_string(),
+                visibility: *visibility,
                 fee_micro_minotari: None,
             },
             SpendKind::L2Claim { commitment } => PinPromptContext::L2Claim {
                 amount_micro_minotari,
                 commitment: commitment.clone(),
+                fee_micro_minotari: None,
+            },
+            SpendKind::L2Convert {
+                conversion: Conversion::Shield,
+                account,
+                address,
+            } => PinPromptContext::L2Shield {
+                amount_micro_minotari,
+                account: account.clone(),
+                address: address.clone(),
+                fee_micro_minotari: None,
+            },
+            SpendKind::L2Convert {
+                conversion: Conversion::Unshield,
+                account,
+                address,
+            } => PinPromptContext::L2Unshield {
+                amount_micro_minotari,
+                account: account.clone(),
+                address: address.clone(),
                 fee_micro_minotari: None,
             },
             SpendKind::Abandon {
@@ -363,7 +418,9 @@ impl SpendKind {
     /// The currency the amount is in: TARI on L2, XTM on L1.
     fn currency(&self) -> &'static str {
         match self {
-            SpendKind::L2Send { .. } | SpendKind::L2Claim { .. } => "TARI",
+            SpendKind::L2Send { .. } | SpendKind::L2Claim { .. } | SpendKind::L2Convert { .. } => {
+                "TARI"
+            }
             SpendKind::Send { .. } | SpendKind::Burn { .. } | SpendKind::Abandon { .. } => "XTM",
         }
     }
@@ -560,6 +617,7 @@ pub async fn gated_send_with_cancel(
 }
 
 /// Networks with an L2 Universe can use. A burn anywhere else would just destroy funds.
+/// MainNet additionally needs one of the L2 access flags, see [`check_l2_allowed`].
 pub fn network_supports_l2(network: Network) -> bool {
     matches!(
         network,
@@ -567,14 +625,119 @@ pub fn network_supports_l2(network: Network) -> bool {
     )
 }
 
+/// Either flag opens L2 on MainNet, the same pair `useHasL2Access` checks: the wallet
+/// flag for the pre-launch panel (pre-burns), the live flag once Ootle has launched.
+pub const L2_ACCESS_FLAGS: [&str; 2] = ["ootle-wallet-available", "ootle-mainnet-live"];
+
+/// How long a fetched answer about the MainNet L2 flags is reused, on or off.
+const L2_FLAG_CACHE_TTL: Duration = Duration::from_secs(60);
+/// How long the flag request may take before L2 is refused.
+const L2_FLAG_FETCH_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// The last answer from the feature service. Only answers are kept, never errors.
+#[derive(Default)]
+struct L2FlagCache {
+    entry: Option<(std::time::Instant, bool)>,
+}
+
+impl L2FlagCache {
+    /// The cached answer while it is fresh, else whatever `fetch` returns. An error is
+    /// returned as is and leaves the cache empty, so the next check asks again.
+    async fn get_or_fetch<F, Fut>(
+        &mut self,
+        now: std::time::Instant,
+        fetch: F,
+    ) -> Result<bool, String>
+    where
+        F: FnOnce() -> Fut,
+        Fut: std::future::Future<Output = Result<bool, String>>,
+    {
+        if let Some((at, on)) = self.entry
+            && now.saturating_duration_since(at) < L2_FLAG_CACHE_TTL
+        {
+            return Ok(on);
+        }
+        self.entry = None;
+        let on = fetch().await?;
+        self.entry = Some((now, on));
+        Ok(on)
+    }
+}
+
+/// Held across the fetch so concurrent checks share one request.
+static L2_FLAG_CACHE: LazyLock<tokio::sync::Mutex<L2FlagCache>> =
+    LazyLock::new(|| tokio::sync::Mutex::new(L2FlagCache::default()));
+
+/// Whether the enabled features include one of [`L2_ACCESS_FLAGS`]. Exact names only,
+/// as the frontend compares them.
+fn l2_access_flag_on(features: &[String]) -> bool {
+    features
+        .iter()
+        .any(|f| L2_ACCESS_FLAGS.contains(&f.as_str()))
+}
+
+/// Whether the feature service has one of [`L2_ACCESS_FLAGS`] on, read by the backend
+/// itself and never taken from the frontend. Cached for [`L2_FLAG_CACHE_TTL`].
+async fn mainnet_l2_flag_on() -> Result<bool, String> {
+    L2_FLAG_CACHE
+        .lock()
+        .await
+        .get_or_fetch(std::time::Instant::now(), || async {
+            crate::airdrop::fetch_enabled_features(L2_FLAG_FETCH_TIMEOUT)
+                .await
+                .map(|features| l2_access_flag_on(&features))
+                .map_err(|e| format!("{e:#}"))
+        })
+        .await
+}
+
 /// Checks run before anything on L2 (and any burn to it) shows a dialog or takes the
 /// gate permit. L2 needs a PIN: without one the only gate would be a confirmation
-/// dialog, and a script in the webview can answer that.
-pub fn check_l2_allowed(network: Network, pin_configured: bool) -> Result<(), TransactionError> {
+/// dialog, and a script in the webview can answer that. For the same reason MainNet's
+/// L2 access flags are fetched here by the backend, not trusted from the frontend: on
+/// MainNet one of [`L2_ACCESS_FLAGS`] must be on, and a failed lookup refuses L2.
+pub async fn check_l2_allowed(
+    network: Network,
+    pin_configured: bool,
+) -> Result<(), TransactionError> {
+    check_l2_allowed_with(network, pin_configured, mainnet_l2_flag_on).await
+}
+
+/// [`check_l2_allowed`] with the MainNet flag lookup passed in. `mainnet_flag` is only
+/// called on MainNet.
+async fn check_l2_allowed_with<F, Fut>(
+    network: Network,
+    pin_configured: bool,
+    mainnet_flag: F,
+) -> Result<(), TransactionError>
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = Result<bool, String>>,
+{
     if !network_supports_l2(network) {
         return Err(TransactionError::Disabled(format!(
             "Layer 2 is not available on {network}"
         )));
+    }
+    if network == Network::MainNet {
+        match mainnet_flag().await {
+            Ok(true) => {}
+            Ok(false) => {
+                return Err(TransactionError::Disabled(
+                    "Layer 2 is not available on mainnet yet".to_string(),
+                ));
+            }
+            Err(e) => {
+                warn!(
+                    target: LOG_TARGET_APP_LOGIC,
+                    "send gate: could not read the L2 access flags, refusing L2: {e}"
+                );
+                return Err(TransactionError::Disabled(
+                    "Layer 2 is not available on mainnet: could not confirm it is enabled. Try again later."
+                        .to_string(),
+                ));
+            }
+        }
     }
     if !pin_configured {
         return Err(TransactionError::NoPinConfigured(
@@ -597,7 +760,8 @@ pub async fn gated_burn(request: GatedBurnRequest) -> Result<BurnReceipt, Transa
     check_l2_allowed(
         Network::get_current_or_user_setting_or_default(),
         PinManager::pin_locked().await,
-    )?;
+    )
+    .await?;
     let amount_u64 = parse_amount(&amount)?;
     let kind = SpendKind::Burn { claim_public_key };
     let pass = pass_gates(
@@ -711,23 +875,26 @@ pub async fn gated_l2_send(request: GatedL2SendRequest) -> Result<String, Transa
         destination,
         account,
         pay_ref,
+        visibility,
     } = request;
 
     check_l2_allowed(
         Network::get_current_or_user_setting_or_default(),
         PinManager::pin_locked().await,
-    )?;
+    )
+    .await?;
     let amount_u64 = parse_amount(&amount)?;
-    if origin == SendOrigin::Tapplet {
+    if origin == SendOrigin::Tapplet && visibility == L2TransferVisibility::Private {
         check_tapplet_pay_ref(pay_ref.as_deref())?;
     }
     let address = OotleWalletManager::parse_address(&destination)?;
-    let (pay_ref, memo) = l2_send_memo(pay_ref.as_deref(), &address)?.unzip();
+    let (pay_ref, memo) = l2_send_memo(pay_ref.as_deref(), &address, visibility)?.unzip();
     // The parsed form, so the PIN prompt never shows padding the parser trimmed away.
     let kind = SpendKind::L2Send {
         destination: address.to_string(),
         account,
         pay_ref,
+        visibility,
     };
     let pass = pass_gates(origin, request_id, &amount, amount_u64, &kind, &None).await?;
 
@@ -744,6 +911,7 @@ pub async fn gated_l2_send(request: GatedL2SendRequest) -> Result<String, Transa
         &account,
         address,
         amount_u64,
+        visibility,
         memo,
         pass.pin_context,
     )
@@ -753,11 +921,22 @@ pub async fn gated_l2_send(request: GatedL2SendRequest) -> Result<String, Transa
 /// The pay reference an L2 send carries, as text for the PIN prompt, and the output memo
 /// holding it. An explicit `pay_ref` must match the one embedded in the destination
 /// address, if there is one; without an explicit one the embedded one is used.
+/// Public transfers have no memo, so refuse a reference before asking for consent.
 fn l2_send_memo(
     pay_ref: Option<&str>,
     destination: &OotleAddress,
+    visibility: L2TransferVisibility,
 ) -> Result<Option<(String, Memo)>, TransactionError> {
     let embedded = destination.destination_tag().map(|tag| tag.as_bytes());
+    if visibility == L2TransferVisibility::Public {
+        if pay_ref.is_some() || embedded.is_some() {
+            return Err(TransactionError::InvalidAddress(
+                "Public L2 sends cannot carry a pay reference; remove it or send privately"
+                    .to_string(),
+            ));
+        }
+        return Ok(None);
+    }
     let bytes = match (pay_ref.map(str::as_bytes), embedded) {
         (Some(explicit), Some(embedded)) if explicit != embedded => {
             return Err(TransactionError::InvalidAddress(
@@ -793,8 +972,8 @@ fn check_tapplet_amount(amount_u64: u64) -> Result<(), TransactionError> {
     Ok(())
 }
 
-/// A tapplet's pay ref is a bridge order id: a hyphenated UUID v4. The signer checks this too,
-/// but it runs in the webview.
+/// A private tapplet send's pay ref is a bridge order id: a hyphenated UUID v4.
+/// The signer checks this too, but it runs in the webview.
 fn check_tapplet_pay_ref(pay_ref: Option<&str>) -> Result<(), TransactionError> {
     let is_uuid_v4 = pay_ref.is_some_and(|p| {
         p.len() == 36
@@ -821,7 +1000,8 @@ pub async fn gated_l2_claim(
     check_l2_allowed(
         Network::get_current_or_user_setting_or_default(),
         PinManager::pin_locked().await,
-    )?;
+    )
+    .await?;
     let (file_name, proof) = OotleWalletManager::find_claimable_burn(&commitment)?;
     let amount_u64 = proof.claim_proof.value;
     let amount = micro_to_decimal(amount_u64);
@@ -841,6 +1021,76 @@ pub async fn gated_l2_claim(
         "send gate: executing L2 claim"
     );
     OotleWalletManager::claim_burn(&app_handle, file_name, proof, pass.pin_context).await
+}
+
+/// Shield or unshield an account's own XTR behind the same gates as [`gated_l2_send`].
+/// Refused without a PIN or on unsupported networks, and the amount and account are checked
+/// before any dialog or permit. Returns the L2 transaction id.
+pub async fn gated_l2_convert(request: GatedL2ConvertRequest) -> Result<String, TransactionError> {
+    let GatedL2ConvertRequest {
+        app_handle,
+        request_id,
+        conversion,
+        amount,
+        account,
+    } = request;
+
+    check_l2_allowed(
+        Network::get_current_or_user_setting_or_default(),
+        PinManager::pin_locked().await,
+    )
+    .await?;
+    let amount_u64 = parse_amount(&amount)?;
+    let address = OotleWalletManager::account_address(&account).await?;
+    let kind = SpendKind::L2Convert {
+        conversion,
+        account,
+        address,
+    };
+    let pass = pass_gates(
+        SendOrigin::App,
+        request_id,
+        &amount,
+        amount_u64,
+        &kind,
+        &None,
+    )
+    .await?;
+
+    info!(
+        target: LOG_TARGET_APP_LOGIC,
+        "send gate: executing L2 {}",
+        conversion.as_str()
+    );
+    let SpendKind::L2Convert { account, .. } = kind else {
+        unreachable!("gated_l2_convert builds an L2Convert kind")
+    };
+    OotleWalletManager::convert_xtr(
+        &app_handle,
+        &account,
+        conversion,
+        amount_u64,
+        pass.pin_context,
+    )
+    .await
+}
+
+/// The most of `account`'s funds a `conversion` can move after its fee, in micro XTR, for
+/// the Max button. Nothing is signed or submitted, but the fee dry run locks inputs while it
+/// builds, so it takes the gate permit and fails at once instead of queueing behind a spend
+/// the user has open.
+pub async fn max_l2_conversion(
+    account: String,
+    conversion: Conversion,
+) -> Result<u64, TransactionError> {
+    check_l2_allowed(
+        Network::get_current_or_user_setting_or_default(),
+        PinManager::pin_locked().await,
+    )
+    .await?;
+    let _permit =
+        try_exclusive_permit().map_err(|e| TransactionError::WalletError(e.to_string()))?;
+    OotleWalletManager::max_conversion(&account, conversion).await
 }
 
 /// Run the consent gates for one spend: serialise on the gate permit, then show the
@@ -964,6 +1214,10 @@ async fn pass_gates(
             is_burn: matches!(kind, SpendKind::Abandon { is_burn: true, .. }),
 
             fee_micro_minotari,
+            l2_visibility: match kind {
+                SpendKind::L2Send { visibility, .. } => Some(*visibility),
+                _ => None,
+            },
         })
         .await;
 
@@ -1253,6 +1507,7 @@ mod tests {
             destination: "otl_esm_addr".to_string(),
             account: "component_abc".to_string(),
             pay_ref: None,
+            visibility: L2TransferVisibility::Private,
         };
         assert_eq!(send.as_str(), "l2_send");
         assert_eq!(send.counterparty(), "otl_esm_addr");
@@ -1266,7 +1521,7 @@ mod tests {
         );
         assert!(matches!(
             send.pin_context(SendOrigin::App, 3, None, false),
-            PinPromptContext::L2Send { amount_micro_minotari: 3, ref destination, ref account, pay_ref: None, ref origin, fee_micro_minotari: None }
+            PinPromptContext::L2Send { amount_micro_minotari: 3, ref destination, ref account, pay_ref: None, ref origin, visibility: L2TransferVisibility::Private, fee_micro_minotari: None }
                 if destination == "otl_esm_addr" && account == "component_abc" && origin == "app"
         ));
     }
@@ -1277,11 +1532,30 @@ mod tests {
             destination: "otl_esm_addr".to_string(),
             account: "component_abc".to_string(),
             pay_ref: Some("bridge-ref".to_string()),
+            visibility: L2TransferVisibility::Private,
         };
         assert!(matches!(
             send.pin_context(SendOrigin::Tapplet, 3, None, false),
-            PinPromptContext::L2Send { pay_ref: Some(ref pay_ref), ref origin, .. }
+            PinPromptContext::L2Send { pay_ref: Some(ref pay_ref), ref origin, visibility: L2TransferVisibility::Private, .. }
                 if pay_ref == "bridge-ref" && origin == "tapplet"
+        ));
+    }
+
+    #[test]
+    fn l2_send_pin_prompt_carries_public_visibility() {
+        let send = SpendKind::L2Send {
+            destination: "otl_esm_addr".to_string(),
+            account: "component_abc".to_string(),
+            pay_ref: None,
+            visibility: L2TransferVisibility::Public,
+        };
+        assert!(matches!(
+            send.pin_context(SendOrigin::App, 5, None, false),
+            PinPromptContext::L2Send {
+                amount_micro_minotari: 5,
+                visibility: L2TransferVisibility::Public,
+                ..
+            }
         ));
     }
 
@@ -1300,6 +1574,63 @@ mod tests {
         ));
     }
 
+    fn l2_convert(conversion: Conversion) -> SpendKind {
+        SpendKind::L2Convert {
+            conversion,
+            account: "component_abc".to_string(),
+            address: "otl_esm_own".to_string(),
+        }
+    }
+
+    #[test]
+    fn l2_shield_asks_about_the_own_address_in_tari() {
+        let shield = l2_convert(Conversion::Shield);
+        assert_eq!(shield.as_str(), "l2_shield");
+        assert_eq!(shield.counterparty(), "otl_esm_own");
+        assert_eq!(shield.currency(), "TARI");
+        assert!(matches!(
+            shield.pin_context(SendOrigin::App, 5, None, false).with_fee(9),
+            PinPromptContext::L2Shield { amount_micro_minotari: 5, ref account, ref address, fee_micro_minotari: Some(9) }
+                if account == "component_abc" && address == "otl_esm_own"
+        ));
+    }
+
+    #[test]
+    fn l2_unshield_asks_about_the_own_address_in_tari() {
+        let unshield = l2_convert(Conversion::Unshield);
+        assert_eq!(unshield.as_str(), "l2_unshield");
+        assert_eq!(unshield.counterparty(), "otl_esm_own");
+        assert_eq!(unshield.currency(), "TARI");
+        assert!(matches!(
+            unshield.pin_context(SendOrigin::App, 6, None, false).with_fee(10),
+            PinPromptContext::L2Unshield { amount_micro_minotari: 6, ref account, ref address, fee_micro_minotari: Some(10) }
+                if account == "component_abc" && address == "otl_esm_own"
+        ));
+    }
+
+    #[test]
+    fn l2_conversion_pin_prompts_serialize_as_the_frontend_reads_them() {
+        let shield = l2_convert(Conversion::Shield)
+            .pin_context(SendOrigin::App, 1_500_000, None, false)
+            .with_fee(2_000);
+        assert_eq!(
+            serde_json::to_value(shield).expect("serializes"),
+            serde_json::json!({
+                "kind": "l2_shield",
+                "amount_micro_minotari": 1_500_000,
+                "account": "component_abc",
+                "address": "otl_esm_own",
+                "fee_micro_minotari": 2_000,
+            })
+        );
+        let unshield =
+            l2_convert(Conversion::Unshield).pin_context(SendOrigin::App, 1, None, false);
+        assert_eq!(
+            serde_json::to_value(unshield).expect("serializes")["kind"],
+            "l2_unshield"
+        );
+    }
+
     #[test]
     fn test_supported_networks_allow_l2() {
         assert!(network_supports_l2(Network::Esmeralda));
@@ -1310,29 +1641,106 @@ mod tests {
         }
     }
 
-    #[test]
-    fn test_l2_requires_pin_on_supported_networks() {
-        assert!(check_l2_allowed(Network::Esmeralda, true).is_ok());
-        assert!(check_l2_allowed(Network::MainNet, true).is_ok());
-        assert!(check_l2_allowed(Network::LocalNet, true).is_ok());
+    async fn flag_on() -> Result<bool, String> {
+        Ok(true)
+    }
+    async fn flag_off() -> Result<bool, String> {
+        Ok(false)
+    }
+    async fn flag_error() -> Result<bool, String> {
+        Err("features request timed out".to_string())
+    }
+    async fn flag_not_asked() -> Result<bool, String> {
+        panic!("the L2 access flags must only be read on MainNet")
+    }
+
+    #[tokio::test]
+    async fn test_l2_requires_pin_on_supported_networks() {
+        for network in [Network::Esmeralda, Network::LocalNet] {
+            assert!(
+                check_l2_allowed_with(network, true, flag_not_asked)
+                    .await
+                    .is_ok()
+            );
+            assert!(matches!(
+                check_l2_allowed_with(network, false, flag_not_asked).await,
+                Err(TransactionError::NoPinConfigured(_))
+            ));
+        }
+        assert!(
+            check_l2_allowed_with(Network::MainNet, true, flag_on)
+                .await
+                .is_ok()
+        );
         assert!(matches!(
-            check_l2_allowed(Network::LocalNet, false),
-            Err(TransactionError::NoPinConfigured(_))
-        ));
-        assert!(matches!(
-            check_l2_allowed(Network::MainNet, false),
-            Err(TransactionError::NoPinConfigured(_))
-        ));
-        assert!(matches!(
-            check_l2_allowed(Network::Esmeralda, false),
+            check_l2_allowed_with(Network::MainNet, false, flag_on).await,
             Err(TransactionError::NoPinConfigured(_))
         ));
         for network in [Network::Igor, Network::StageNet, Network::NextNet] {
             assert!(matches!(
-                check_l2_allowed(network, true),
+                check_l2_allowed_with(network, true, flag_not_asked).await,
                 Err(TransactionError::Disabled(_))
             ));
         }
+    }
+
+    #[tokio::test]
+    async fn test_mainnet_l2_refused_without_an_access_flag() {
+        for pin in [true, false] {
+            let error = check_l2_allowed_with(Network::MainNet, pin, flag_off)
+                .await
+                .expect_err("refused without a flag");
+            assert_eq!(error.code(), "disabled", "{error}");
+        }
+    }
+
+    #[tokio::test]
+    async fn test_mainnet_l2_refused_when_the_flags_cannot_be_read() {
+        for pin in [true, false] {
+            let error = check_l2_allowed_with(Network::MainNet, pin, flag_error)
+                .await
+                .expect_err("fails closed");
+            assert_eq!(error.code(), "disabled", "{error}");
+        }
+    }
+
+    #[test]
+    fn test_either_access_flag_opens_mainnet_l2() {
+        let opens = |features: &[&str]| {
+            l2_access_flag_on(&features.iter().map(|f| f.to_string()).collect::<Vec<_>>())
+        };
+        assert!(opens(&["ootle-wallet-available"]));
+        assert!(opens(&["ootle-mainnet-live"]));
+        assert!(opens(&["polling", "ootle-mainnet-live"]));
+        assert!(!opens(&[]));
+        assert!(!opens(&["polling", "ootle-mainnet", "OOTLE-MAINNET-LIVE"]));
+    }
+
+    #[tokio::test]
+    async fn test_l2_flag_cache_keeps_answers_but_not_errors() {
+        let start = std::time::Instant::now();
+        let mut cache = L2FlagCache::default();
+
+        assert_eq!(
+            cache.get_or_fetch(start, flag_error).await,
+            Err("features request timed out".to_string())
+        );
+        assert!(cache.entry.is_none(), "an error is never cached");
+
+        assert_eq!(cache.get_or_fetch(start, flag_off).await, Ok(false));
+        let later = start + L2_FLAG_CACHE_TTL - Duration::from_secs(1);
+        assert_eq!(cache.get_or_fetch(later, flag_not_asked).await, Ok(false));
+
+        let expired = start + L2_FLAG_CACHE_TTL;
+        assert_eq!(cache.get_or_fetch(expired, flag_on).await, Ok(true));
+        assert_eq!(cache.get_or_fetch(expired, flag_not_asked).await, Ok(true));
+
+        let expired_again = expired + L2_FLAG_CACHE_TTL;
+        assert_eq!(
+            cache.get_or_fetch(expired_again, flag_error).await,
+            Err("features request timed out".to_string())
+        );
+        assert!(cache.entry.is_none(), "an error drops the stale answer");
     }
 
     #[test]
@@ -1600,9 +2008,13 @@ mod tests {
     #[test]
     fn l2_send_memo_carries_an_explicit_pay_ref() {
         let pay_ref = "0f8fad5b-d9cb-469f-a165-70867728950e";
-        let (shown, memo) = l2_send_memo(Some(pay_ref), &ootle_address())
-            .expect("valid pay ref")
-            .expect("a memo");
+        let (shown, memo) = l2_send_memo(
+            Some(pay_ref),
+            &ootle_address(),
+            L2TransferVisibility::Private,
+        )
+        .expect("valid pay ref")
+        .expect("a memo");
         assert_eq!(shown, pay_ref);
         assert_eq!(memo_pay_ref(&memo), pay_ref.as_bytes());
     }
@@ -1612,15 +2024,19 @@ mod tests {
         let embedded = DestinationTag::new_checked(b"from-address".as_slice()).expect("pay ref");
         let address = ootle_address().with_destination_tag(embedded);
 
-        let (shown, memo) = l2_send_memo(None, &address)
+        let (shown, memo) = l2_send_memo(None, &address, L2TransferVisibility::Private)
             .expect("no pay ref")
             .expect("a memo");
         assert_eq!(shown, "from-address");
         assert_eq!(memo_pay_ref(&memo), b"from-address");
 
-        let (_, same) = l2_send_memo(Some("from-address"), &address)
-            .expect("same pay ref")
-            .expect("a memo");
+        let (_, same) = l2_send_memo(
+            Some("from-address"),
+            &address,
+            L2TransferVisibility::Private,
+        )
+        .expect("same pay ref")
+        .expect("a memo");
         assert_eq!(memo_pay_ref(&same), b"from-address");
     }
 
@@ -1628,7 +2044,8 @@ mod tests {
     fn l2_send_memo_rejects_a_pay_ref_that_differs_from_the_address_one() {
         let embedded = DestinationTag::new_checked(b"from-address".as_slice()).expect("pay ref");
         let address = ootle_address().with_destination_tag(embedded);
-        let err = l2_send_memo(Some("explicit"), &address).expect_err("rejected");
+        let err = l2_send_memo(Some("explicit"), &address, L2TransferVisibility::Private)
+            .expect_err("rejected");
         assert!(matches!(err, TransactionError::InvalidAddress(_)));
     }
 
@@ -1642,7 +2059,7 @@ mod tests {
         ] {
             let embedded = DestinationTag::new_checked(bytes.clone()).expect("pay ref");
             let address = ootle_address().with_destination_tag(embedded);
-            let (shown, memo) = l2_send_memo(None, &address)
+            let (shown, memo) = l2_send_memo(None, &address, L2TransferVisibility::Private)
                 .expect("the recipient's bytes are sent")
                 .expect("a memo");
             assert_eq!(memo_pay_ref(&memo), bytes.as_slice());
@@ -1681,18 +2098,50 @@ mod tests {
 
     #[test]
     fn l2_send_memo_is_empty_without_any_pay_ref() {
-        assert!(l2_send_memo(None, &ootle_address()).expect("ok").is_none());
+        for visibility in [L2TransferVisibility::Private, L2TransferVisibility::Public] {
+            assert!(
+                l2_send_memo(None, &ootle_address(), visibility)
+                    .expect("ok")
+                    .is_none()
+            );
+        }
+    }
+
+    #[test]
+    fn public_l2_send_rejects_explicit_and_embedded_pay_refs() {
+        let embedded = DestinationTag::new_checked(b"bridge-order".as_slice()).expect("pay ref");
+        let tagged_address = ootle_address().with_destination_tag(embedded);
+        for (pay_ref, address) in [
+            (Some("bridge-order"), ootle_address()),
+            (None, tagged_address),
+        ] {
+            let err = l2_send_memo(pay_ref, &address, L2TransferVisibility::Public)
+                .expect_err("public send cannot carry a pay reference");
+            assert!(matches!(err, TransactionError::InvalidAddress(_)));
+        }
     }
 
     #[test]
     fn l2_send_memo_rejects_an_empty_or_oversized_pay_ref() {
         let too_long = "a".repeat(DestinationTag::MAX_LEN + 1);
         for pay_ref in ["", too_long.as_str()] {
-            let err = l2_send_memo(Some(pay_ref), &ootle_address()).expect_err("rejected");
+            let err = l2_send_memo(
+                Some(pay_ref),
+                &ootle_address(),
+                L2TransferVisibility::Private,
+            )
+            .expect_err("rejected");
             assert!(matches!(err, TransactionError::InvalidAddress(_)));
         }
         let longest = "a".repeat(DestinationTag::MAX_LEN);
-        assert!(l2_send_memo(Some(&longest), &ootle_address()).is_ok());
+        assert!(
+            l2_send_memo(
+                Some(&longest),
+                &ootle_address(),
+                L2TransferVisibility::Private
+            )
+            .is_ok()
+        );
     }
 
     // =========================================================================

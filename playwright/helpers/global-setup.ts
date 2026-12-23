@@ -142,7 +142,9 @@ function getWalletConfig() {
       failed_pin_attempts: 0,
       last_failed_pin_attempt: null,
     },
-    seed_backed_up: false,
+    // The test fixture owns this seed in test-wallet.ts, so it is backed up.
+    // Secure it with a PIN before the suite mines its first reward.
+    seed_backed_up: true,
     last_known_balance: 0,
     security_warning_dismissed: true,
   };

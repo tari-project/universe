@@ -1,5 +1,5 @@
 {
-    "version": "1.6.23",
+    "version": "1.6.24",
     "productName": "Tari Universe (Alpha)",
     "mainBinaryName": "Tari Universe (Alpha)",
     "identifier": "com.tari.universe.alpha",
@@ -69,11 +69,11 @@
                 "object-src": "'none'",
                 "base-uri": "'self'",
                 "form-action": "'self'",
+                "frame-src": "'self' https://tari.com",
                 "frame-ancestors": "'none'"
             },
             "assetProtocol": {
-                "enable": true,
-                "scope": ["**"]
+                "enable": false
             },
             "pattern": {
                 "use": "isolation",

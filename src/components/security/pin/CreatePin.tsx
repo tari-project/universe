@@ -9,10 +9,20 @@ import { Typography } from '@app/components/elements/Typography.tsx';
 import { Button } from '@app/components/elements/buttons/Button.tsx';
 import { StepChip } from '@app/containers/floating/security/common.styles.ts';
 import { useExchangeStore } from '@app/store/useExchangeStore.ts';
+import { useIsWalletSecurityMandatory } from '@app/store/useSecurityStore.ts';
 
 const pinArr = Array.from({ length: DEFAULT_PIN_LENGTH }, (_, i) => i);
-export default function CreatePin({ onClose, onSubmit }: { onClose?: () => void; onSubmit: (pin: string) => void }) {
+export default function CreatePin({
+    onClose,
+    onSubmit,
+    isSubmitting = false,
+}: {
+    onClose?: () => void;
+    onSubmit: (pin: string) => void;
+    isSubmitting?: boolean;
+}) {
     const isExchangeMiner = useExchangeStore((s) => s.currentExchangeMinerId !== 'universal');
+    const isMandatory = useIsWalletSecurityMandatory(isExchangeMiner);
     const { t } = useTranslation(['wallet', 'staged-security']);
 
     const [isConfirm, setIsConfirm] = useState(false);
@@ -33,7 +43,7 @@ export default function CreatePin({ onClose, onSubmit }: { onClose?: () => void;
             setInitialCode(codeValue);
             setIsConfirm(true);
             methods.reset();
-        } else {
+        } else if (codeValue.length === DEFAULT_PIN_LENGTH && codeValue === initialCode) {
             onSubmit(codeValue);
         }
     }
@@ -43,7 +53,7 @@ export default function CreatePin({ onClose, onSubmit }: { onClose?: () => void;
             setInitialCode('');
             setIsConfirm(false);
             setNoMatch(false);
-        } else {
+        } else if (!isMandatory) {
             onClose?.();
         }
         methods.reset();
@@ -58,7 +68,7 @@ export default function CreatePin({ onClose, onSubmit }: { onClose?: () => void;
     }, [currentCode, initialCode, isConfirm]);
 
     const context = !isConfirm ? '' : 'confirm';
-    const submitDisabled = currentCode.length !== DEFAULT_PIN_LENGTH || (isConfirm && noMatch);
+    const submitDisabled = isSubmitting || currentCode.length !== DEFAULT_PIN_LENGTH || (isConfirm && noMatch);
 
     return (
         <FormProvider {...methods}>
@@ -85,9 +95,15 @@ export default function CreatePin({ onClose, onSubmit }: { onClose?: () => void;
                     >
                         {t('security.pin.create', { context })}
                     </Button>
-                    <TextButton onClick={handleSecondary} data-testid="pin-create-secondary">
-                        {t('security.pin.enter', { context: isConfirm ? 'new' : 'skip' })}
-                    </TextButton>
+                    {(isConfirm || !isMandatory) && (
+                        <TextButton
+                            onClick={handleSecondary}
+                            disabled={isSubmitting}
+                            data-testid="pin-create-secondary"
+                        >
+                            {t('security.pin.enter', { context: isConfirm ? 'new' : 'skip' })}
+                        </TextButton>
+                    )}
                 </CTAWrapper>
             </Wrapper>
         </FormProvider>

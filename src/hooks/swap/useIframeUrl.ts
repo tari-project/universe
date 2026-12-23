@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { handleAirdropRequest } from '../airdrop/utils/useHandleRequest';
+import { DEFAULT_SWAPS_URL, resolveSwapIframeUrl } from '@app/utils/iframeOrigin';
 
 export const useIframeUrl = () => {
     const urlRef = useRef<string | null>(null);
@@ -16,8 +17,9 @@ export const useIframeUrl = () => {
                 console.error('Failed to fetch swaps url');
                 return;
             }
-            urlRef.current = data.url;
-            setUrl(data.url);
+            const resolvedUrl = resolveSwapIframeUrl(data.url);
+            urlRef.current = resolvedUrl;
+            setUrl(resolvedUrl);
             onSuccess?.();
         });
     }, []);
@@ -36,5 +38,5 @@ export const useIframeUrl = () => {
         return () => clearInterval(interval);
     }, [handleFetchUrl, url]);
 
-    return url || urlRef.current || 'https://tari.com/swaps';
+    return url || urlRef.current || DEFAULT_SWAPS_URL;
 };

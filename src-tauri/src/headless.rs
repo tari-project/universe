@@ -101,6 +101,7 @@ fn replay_cache_key(event: &serde_json::Value) -> Option<String> {
         | "L2NetworkStats"
         | "BaseNodeUpdate"
         | "NodeTypeUpdate"
+        | "TorFallback"
         | "UpdateCpuMinerControlsState"
         | "UpdateGpuMinerControlsState"
         | "GpuDevicesUpdate"
@@ -118,6 +119,8 @@ fn replay_cache_key(event: &serde_json::Value) -> Option<String> {
         // PIN is set, or frontend-gated flows (e.g. MCP token reveal) skip
         // their PIN prompt. Replaying the last value is correct.
         | "PinLocked"
+        // Fresh pages also need this flag to recognize a backed-up wallet.
+        | "SeedBackedUp"
         // MCP server running/port. Without it a page that loads after the
         // server (re)starts, e.g. right after a port change, shows "Stopped".
         | "McpServerStatusUpdate"
@@ -307,6 +310,14 @@ mod tests {
             replay_cache_key(&event).as_deref(),
             Some("McpServerStatusUpdate")
         );
+    }
+
+    #[test]
+    fn wallet_security_state_is_replayed_to_fresh_pages() {
+        for event_type in ["PinLocked", "SeedBackedUp"] {
+            let event = json!({"event_type": event_type, "payload": true});
+            assert_eq!(replay_cache_key(&event).as_deref(), Some(event_type));
+        }
     }
 
     #[test]

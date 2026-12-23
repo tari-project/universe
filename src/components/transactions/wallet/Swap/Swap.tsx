@@ -14,7 +14,7 @@ import { SignApprovalMessage } from '@app/containers/floating/SwapDialogs/sectio
 import { useTranslation } from 'react-i18next';
 import { setIsSwapping } from '@app/store/actions/walletStoreActions';
 import { MessageType, useIframeMessage } from '@app/hooks/swap/useIframeMessage';
-import { getIframeOrigin } from '@app/utils/iframeOrigin';
+import { getAllowedSwapOrigin } from '@app/utils/iframeOrigin';
 import { useUIStore } from '@app/store';
 import { useIframeUrl } from '@app/hooks/swap/useIframeUrl';
 import LoadingDots from '@app/components/elements/loaders/LoadingDots';
@@ -31,7 +31,7 @@ export const Swap = () => {
     const [swapHeight, setSwapHeight] = useState(0);
     const iframeUrl = useIframeUrl();
     const iframeRef = useRef<HTMLIFrameElement | null>(null);
-    const iframeOrigin = useMemo(() => getIframeOrigin(iframeUrl), [iframeUrl]);
+    const iframeOrigin = useMemo(() => getAllowedSwapOrigin(iframeUrl), [iframeUrl]);
     const [isFullscreen, setIsFullscreen] = useState(false);
 
     // Post only to the origin we loaded, never '*': a navigated-away iframe must not receive
@@ -138,6 +138,7 @@ export const Swap = () => {
                         ref={iframeRef}
                         src={iframeUrl}
                         title="Swap Iframe"
+                        sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-downloads"
                         onLoad={handleSetTheme}
                     />
                 ) : (

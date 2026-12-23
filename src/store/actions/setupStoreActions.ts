@@ -7,6 +7,7 @@ import {
     stopGpuMining,
 } from './miningStoreActions';
 import {
+    enforceMandatoryWalletSecurity,
     fetchApplicationsVersionsWithRetry,
     // fetchTransactionsHistory,
     useConfigMiningStore,
@@ -26,7 +27,9 @@ export const handleAppLoaded = async () => {
     await fetchApplicationsVersionsWithRetry();
     const tari_address_base58 = useWalletStore.getState().tari_address_base58;
     if (tari_address_base58?.length) {
-        await fetchBridgeTransactionsHistory(tari_address_base58);
+        await fetchBridgeTransactionsHistory(tari_address_base58).catch((error) =>
+            console.error('Could not fetch bridge transactions history on load: ', error)
+        );
     }
 };
 
@@ -107,6 +110,7 @@ export const updateAppModule = (state: AppModuleState) => {
 export const handleWalletModuleUpdateSideEffects = async (state: AppModuleState) => {
     switch (state.status) {
         case AppModuleStatus.Initialized: {
+            enforceMandatoryWalletSecurity();
             break;
         }
         case AppModuleStatus.Failed:

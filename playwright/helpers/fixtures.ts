@@ -38,4 +38,14 @@ export const test = base.extend<{ appPage: Page }>({
   },
 });
 
+/** Mark the known test vault as backed up after startup imports it. */
+export async function markFixtureSeedBackedUp(page: Page) {
+  await page.evaluate(async () => {
+    const invoke = (window as unknown as { __PLAYWRIGHT_INVOKE__?: (command: string) => Promise<void> })
+      .__PLAYWRIGHT_INVOKE__;
+    if (!invoke) throw new Error('Playwright Tauri invoke is unavailable');
+    await invoke('set_seed_backed_up');
+  });
+}
+
 export { expect } from '@playwright/test';

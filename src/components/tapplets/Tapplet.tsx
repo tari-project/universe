@@ -111,6 +111,9 @@ export const Tapplet = ({ source }: TappletProps) => {
                 width="100%"
                 height="100%"
                 ref={tappletRef}
+                // No allow-top-navigation on purpose: a tapplet must not navigate the app window away.
+                // allow-same-origin keeps the frame on its own origin, which isTrustedTappletMessage relies on.
+                sandbox="allow-scripts allow-same-origin"
                 style={{ border: 'none', pointerEvents: 'all', width: '100%', height: '100%' }}
             />
         </TappletContainer>

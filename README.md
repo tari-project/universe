@@ -183,6 +183,9 @@ under Tor's application data directory. Health checks and entry-guard queries
 read the cookie for each connection and fail if it is missing, invalid, or
 rejected. The local node receives the same cookie path on Linux and Windows;
 the macOS local node uses its separate Tor control endpoint on port 9051.
+On Linux and Windows, when the bundled Tor service restarts, a local node running
+over Tor is restarted once Tor is ready again, so it picks up the current control
+port and cookie. That restart keeps the node's peer database.
 
 ## Troubleshooting
 

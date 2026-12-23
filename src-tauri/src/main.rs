@@ -110,6 +110,7 @@ mod mining;
 mod mining_status_manager;
 mod mm_proxy_adapter;
 mod mm_proxy_manager;
+mod navigation_guard;
 mod network_utils;
 mod node;
 mod ootle;
@@ -146,6 +147,55 @@ mod utils;
 mod wallet;
 mod websocket_events_manager;
 mod websocket_manager;
+
+// Tauri gives each build's isolation iframe a unique protocol. The app CSP
+// must allow that exact frame or native invokes never return.
+fn allow_isolation_frame<R: tauri::Runtime>(context: &mut tauri::Context<R>) {
+    let tauri::Pattern::Isolation { schema, .. } = context.pattern() else {
+        return;
+    };
+    let schema = schema.clone();
+    if let Some(tauri::utils::config::Csp::DirectiveMap(directives)) =
+        context.config_mut().app.security.csp.as_mut()
+    {
+        let frame_sources = directives.entry("frame-src".to_string()).or_default();
+        if cfg!(any(target_os = "windows", target_os = "android")) {
+            frame_sources.push(format!("http://{schema}.localhost"));
+            frame_sources.push(format!("https://{schema}.localhost"));
+        } else {
+            frame_sources.push(format!("{schema}:"));
+        }
+    }
+}
+
+#[cfg(test)]
+mod isolation_frame_tests {
+    use super::allow_isolation_frame;
+    use tauri::utils::config::Csp;
+
+    #[test]
+    fn csp_allows_its_generated_isolation_frame_without_broadening_other_frames() {
+        let mut context: tauri::Context<tauri::Wry> = tauri::generate_context!();
+        let tauri::Pattern::Isolation { schema, .. } = context.pattern() else {
+            panic!("the app must use Tauri's isolation pattern");
+        };
+        let schema = schema.clone();
+
+        allow_isolation_frame(&mut context);
+        let Some(Csp::DirectiveMap(directives)) = &context.config().app.security.csp else {
+            panic!("the app must define a CSP directive map");
+        };
+        let frame_sources = directives.get("frame-src").expect("frame-src must be set");
+        assert!(frame_sources.contains("https://tari.com"));
+        assert!(!frame_sources.contains("*"));
+        if cfg!(any(target_os = "windows", target_os = "android")) {
+            assert!(frame_sources.contains(&format!("http://{schema}.localhost")));
+            assert!(frame_sources.contains(&format!("https://{schema}.localhost")));
+        } else {
+            assert!(frame_sources.contains(&format!("{schema}:")));
+        }
+    }
+}
 
 pub static LOG_TARGET_DEFAULT: &str = "tari::universe"; // General logs
 pub static LOG_TARGET_STATUSES: &str = "tari::universe::statuses"; // Status updates, like hashrate, wallet sync, healthchecks
@@ -419,9 +469,12 @@ fn main() {
         }))
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_cli::init())
-        .plugin(tauri_plugin_http::init());
+        .plugin(tauri_plugin_http::init())
+        .plugin(navigation_guard::init());
     #[cfg(feature = "test-mode")]
     let builder = builder.plugin(tauri_remote_ui::init());
+    let mut context = tauri::generate_context!();
+    allow_isolation_frame(&mut context);
     let app = builder
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
@@ -478,6 +531,7 @@ fn main() {
             commands::get_network,
             commands::get_seed_words,
             commands::get_tor_config,
+            commands::get_tor_entry_guards,
             commands::import_seed_words,
             commands::revert_to_internal_wallet,
             commands::log_web_message,
@@ -531,7 +585,7 @@ fn main() {
             commands::enable_l2_wallet,
             commands::unlock_l2_wallet,
             commands::l2_create_pin_and_enable,
-            commands::set_ootle_indexer_url,
+            commands::set_ootle_indexer_urls,
             commands::l2_get_state,
             commands::l2_refresh_balance,
             commands::l2_default_claim_public_key,
@@ -543,6 +597,9 @@ fn main() {
             commands::l2_claim_burn,
             commands::l2_send,
             commands::l2_send_from_tapplet,
+            commands::l2_shield,
+            commands::l2_unshield,
+            commands::l2_max_conversion,
             commands::l2_validate_address,
             commands::verify_address_for_send,
             commands::validate_minotari_amount,
@@ -605,7 +662,7 @@ fn main() {
             mcp::commands::set_mcp_transactions_enabled,
             mcp::commands::mcp_transaction_dialog_response,
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .inspect_err(|e| {
             error!(
                 target: LOG_TARGET_APP_LOGIC,
