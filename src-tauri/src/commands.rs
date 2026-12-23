@@ -26,7 +26,7 @@ use crate::auto_launcher::AutoLauncher;
 use crate::binaries::{Binaries, BinaryResolver};
 use crate::configs::config_core::{
     AirdropTokens, ConfigCore, ConfigCoreContent, canonicalise_ootle_indexer_url,
-    check_ootle_indexer_network,
+    check_ootle_indexers_network,
 };
 use crate::configs::config_mining::{
     ConfigMining, ConfigMiningContent, MiningModeType, PauseOnBatteryModeState,
@@ -54,7 +54,7 @@ use crate::mining::pools::gpu_pool_manager::GpuPoolManager;
 use crate::network_utils::NetworkExt;
 use crate::node::node_adapter::BaseNodeStatus;
 use crate::node::node_manager::NodeType;
-use crate::ootle::{L2Burn, L2WalletState, OotleWalletManager};
+use crate::ootle::{Conversion, L2Burn, L2WalletState, OotleWalletManager};
 use crate::pin::PinManager;
 use crate::release_notes::ReleaseNotes;
 use crate::setup::setup_manager::{SetupManager, SetupPhase};
@@ -70,9 +70,9 @@ use crate::utils::app_flow_utils::FrontendReadyChannel;
 use crate::wallet::minotari_wallet::MinotariWalletManager;
 use crate::wallet::minotari_wallet::{BurnReceipt, SendReceipt, StalledTransaction};
 use crate::wallet::send_gate::{
-    EffectivePaymentId, GatedBurnRequest, GatedL2SendRequest, GatedSendRequest, SendOrigin,
-    gated_abandon, gated_burn, gated_l2_claim, gated_l2_send, gated_send,
-    resolve_effective_payment_id,
+    EffectivePaymentId, GatedBurnRequest, GatedL2ConvertRequest, GatedL2SendRequest,
+    GatedSendRequest, SendOrigin, gated_abandon, gated_burn, gated_l2_claim, gated_l2_convert,
+    gated_l2_send, gated_send, max_l2_conversion, resolve_effective_payment_id,
 };
 use crate::wallet::wallet_types::TariAddressVariants;
 use crate::{LOG_TARGET_APP_LOGIC, UniverseAppState, airdrop};
@@ -117,7 +117,8 @@ pub struct ApplicationsVersions {
     xmrig: ApplicationsInformation,
     minotari_node: ApplicationsInformation,
     mm_proxy: ApplicationsInformation,
-    xtrgpuminer: ApplicationsInformation,
+    lolminer: ApplicationsInformation,
+    tariminer: ApplicationsInformation,
     bridge: ApplicationsInformation,
 }
 
@@ -355,7 +356,10 @@ pub async fn get_applications_versions(
     let mm_proxy_version = binary_resolver
         .get_binary_version(Binaries::MergeMiningProxy)
         .await;
-    let xtrgpuminer_version = binary_resolver.get_binary_version(Binaries::LolMiner).await;
+    let lolminer_version = binary_resolver.get_binary_version(Binaries::LolMiner).await;
+    let tariminer_version = binary_resolver
+        .get_binary_version(Binaries::TariMiner)
+        .await;
     let bridge_version = binary_resolver
         .get_binary_version(Binaries::BridgeTapplet)
         .await;
@@ -385,8 +389,12 @@ pub async fn get_applications_versions(
             version: mm_proxy_version,
             port: Some(*mmp_port),
         },
-        xtrgpuminer: ApplicationsInformation {
-            version: xtrgpuminer_version,
+        lolminer: ApplicationsInformation {
+            version: lolminer_version,
+            port: Some(0),
+        },
+        tariminer: ApplicationsInformation {
+            version: tariminer_version,
             port: Some(0),
         },
         bridge: ApplicationsInformation {
@@ -730,6 +738,32 @@ pub fn open_log_dir(app: tauri::AppHandle) {
     if let Err(e) = open::that(log_dir) {
         error!(target: LOG_TARGET_APP_LOGIC, "Could not open log dir: {e:?}");
     }
+}
+
+/// Whether an environment variable is set to a non-empty value. Launchers
+/// sometimes export a variable as empty (`DISPLAY=`), which names no display
+/// server and must count as absent.
+fn env_var_is_set(name: &str) -> bool {
+    std::env::var_os(name).is_some_and(|value| !value.is_empty())
+}
+
+/// True when the app runs inside a Flatpak sandbox on Wayland with no X11
+/// display. The native clipboard plugin (arboard) has no path there: the
+/// compositor withholds the privileged data-control protocol from Flatpak
+/// clients, so arboard falls back to an X11 server that does not exist and
+/// hangs on its connection timeout. The webview Clipboard API is the only
+/// way to reach the clipboard in that sandbox.
+fn webview_only_clipboard(flatpak_id: bool, wayland_display: bool, display: bool) -> bool {
+    flatpak_id && wayland_display && !display
+}
+
+#[tauri::command]
+pub fn clipboard_needs_webview() -> bool {
+    webview_only_clipboard(
+        env_var_is_set("FLATPAK_ID"),
+        env_var_is_set("WAYLAND_DISPLAY"),
+        env_var_is_set("DISPLAY"),
+    )
 }
 
 async fn reset_app_configs(
@@ -1900,6 +1934,56 @@ pub async fn l2_send_from_tapplet(
     .map_err(|e| e.to_string())
 }
 
+/// Move XTR from an L2 account's revealed balance to its confidential one. Refused without
+/// a PIN; with one, the PIN prompt is the gate. Returns the L2 transaction id.
+#[tauri::command]
+pub async fn l2_shield(
+    app_handle: tauri::AppHandle,
+    account: String,
+    amount: String,
+) -> Result<String, String> {
+    info!(target: LOG_TARGET_APP_LOGIC, "[l2_shield] called");
+    l2_convert(app_handle, account, amount, Conversion::Shield).await
+}
+
+/// Move XTR from an L2 account's confidential balance to its revealed one. Refused without
+/// a PIN; with one, the PIN prompt is the gate. Returns the L2 transaction id.
+#[tauri::command]
+pub async fn l2_unshield(
+    app_handle: tauri::AppHandle,
+    account: String,
+    amount: String,
+) -> Result<String, String> {
+    info!(target: LOG_TARGET_APP_LOGIC, "[l2_unshield] called");
+    l2_convert(app_handle, account, amount, Conversion::Unshield).await
+}
+
+async fn l2_convert(
+    app_handle: tauri::AppHandle,
+    account: String,
+    amount: String,
+    conversion: Conversion,
+) -> Result<String, String> {
+    gated_l2_convert(GatedL2ConvertRequest {
+        app_handle,
+        request_id: SendOrigin::App.new_request_id(),
+        conversion,
+        amount,
+        account,
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// The most an L2 account can shield or unshield once the fee is paid, in micro XTR, for
+/// the Max button. Signs nothing.
+#[tauri::command]
+pub async fn l2_max_conversion(account: String, conversion: Conversion) -> Result<u64, String> {
+    max_l2_conversion(account, conversion)
+        .await
+        .map_err(|e| e.to_string())
+}
+
 /// Checks an L2 address before the send form lets the user review it.
 #[tauri::command]
 pub fn l2_validate_address(address: String) -> Result<(), String> {
@@ -1908,30 +1992,35 @@ pub fn l2_validate_address(address: String) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-/// Point the L2 wallet at another indexer, or back at the network default when `url` is
-/// blank. Applies to the running wallet straight away. Returns the URL now in use, which
-/// is None off networks with a default when the override is cleared.
+/// Point the L2 wallet at another set of indexers, or back at the network default when
+/// `urls` has no non-blank entry. Applies to the running wallet straight away. Returns the
+/// URLs now in use, which are empty off networks with a default when the override is
+/// cleared.
 #[tauri::command]
-pub async fn set_ootle_indexer_url(url: String) -> Result<Option<String>, String> {
-    info!(target: LOG_TARGET_APP_LOGIC, "[set_ootle_indexer_url] called");
-    let url = url.trim();
-    let custom = if url.is_empty() {
-        None
-    } else {
+pub async fn set_ootle_indexer_urls(urls: Vec<String>) -> Result<Vec<String>, String> {
+    info!(target: LOG_TARGET_APP_LOGIC, "[set_ootle_indexer_urls] called");
+    let mut custom: Vec<url::Url> = Vec::new();
+    for url in urls
+        .iter()
+        .map(|url| url.trim())
+        .filter(|url| !url.is_empty())
+    {
         let indexer = canonicalise_ootle_indexer_url(url).map_err(|e| e.to_string())?;
-        check_ootle_indexer_network(&indexer, Network::get_current_or_user_setting_or_default())
-            .await
-            .map_err(|e| e.to_string())?;
-        Some(indexer)
-    };
-    ConfigCore::update_field(ConfigCoreContent::set_ootle_indexer_url, custom)
+        if !custom.contains(&indexer) {
+            custom.push(indexer);
+        }
+    }
+    check_ootle_indexers_network(&custom, Network::get_current_or_user_setting_or_default())
         .await
         .map_err(|e| e.to_string())?;
-    let resolved = ConfigCore::content().await.ootle_indexer_url();
-    if let Some(indexer) = resolved.clone() {
-        OotleWalletManager::set_indexer_url(indexer).await;
+    ConfigCore::update_field(ConfigCoreContent::set_ootle_indexer_urls, custom)
+        .await
+        .map_err(|e| e.to_string())?;
+    let resolved = ConfigCore::content().await.ootle_indexer_urls();
+    if !resolved.is_empty() {
+        OotleWalletManager::set_indexer_urls(resolved.clone()).await;
     }
-    Ok(resolved.map(String::from))
+    Ok(resolved.into_iter().map(String::from).collect())
 }
 
 /// Everything the L2 panel shows: accounts, XTR balances and history.
@@ -2407,7 +2496,7 @@ pub async fn set_seed_backed_up() -> Result<(), String> {
 
 /*
  ********** TAPPLETS SECTION **********
-*/
+ */
 
 #[tauri::command]
 pub async fn launch_builtin_tapplet() -> Result<ActiveTapplet, String> {
@@ -2954,6 +3043,23 @@ mod tests {
     #[test]
     fn unparseable_input_is_rejected() {
         assert!(canonicalise_remote_base_node_address("not a valid url at all").is_err());
+    }
+
+    #[test]
+    fn clipboard_needs_webview_in_flatpak_wayland_without_x11() {
+        assert!(super::webview_only_clipboard(true, true, false));
+    }
+
+    #[test]
+    fn clipboard_needs_webview_false_when_x11_is_available() {
+        assert!(!super::webview_only_clipboard(true, true, true));
+    }
+
+    #[test]
+    fn clipboard_needs_webview_false_outside_flatpak_wayland() {
+        assert!(!super::webview_only_clipboard(false, true, false));
+        assert!(!super::webview_only_clipboard(true, false, false));
+        assert!(!super::webview_only_clipboard(false, false, false));
     }
 }
 

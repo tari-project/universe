@@ -3,7 +3,6 @@
   "action-restart-copy": "Your preference will be saved and applied the next time Tari Universe is started.",
   "app-restart-required": "App restart required",
   "application-info": "Application Information",
-  "applyInviteCode": "Apply Invite Code",
   "block-height": "Block Height",
   "block-reward": "Block Reward",
   "cancel": "Cancel",
@@ -73,7 +72,6 @@
   "invalid-seed-words": "Enter 24 words separated by spaces",
   "invalid-stats-server-port": "Invalid stats server port",
   "invalid-stats-server-port-empty": "Stats server port cannot be empty",
-  "inviteCode": "Invite Code",
   "is-on-orphan-chain": "You seem to be connected to a fork, and not the main chain. Any blocks you win might be invalidated.",
   "last-block-added-time": "Time since previous block was added to the chain: <strong>{{time}}</strong>",
   "last-block-time": "Last Block Time",
@@ -85,7 +83,8 @@
     "advanced": {
       "control-tier": "Control Tier",
       "port": "Server Port",
-      "read-tier": "Read Tier"
+      "read-tier": "Read Tier",
+      "invalid-port": "Port must be a whole number between 1024 and 65535."
     },
     "agent-config": {
       "copied": "Copied!",
@@ -105,7 +104,10 @@
       "description": "Enable the MCP server to allow AI agents to interact with Tari Universe",
       "status-running": "Running on port {{port}}",
       "status-stopped": "Stopped",
-      "title": "MCP Server"
+      "title": "MCP Server",
+      "status-stopped-port": "Stopped (configured port {{port}})",
+      "status-port-in-use": "Stopped: port {{port}} is in use",
+      "status-start-failed": "Stopped: could not start on port {{port}}"
     },
     "token-display": {
       "copied": "Copied!",
@@ -127,6 +129,11 @@
     "transactions": {
       "description": "Allow MCP clients to send transactions (requires PIN)",
       "title": "Transactions"
+    },
+    "errors": {
+      "port-in-use": "Port {{port}} is already in use. Choose another port.",
+      "start-failed": "The MCP server could not start on port {{port}}. Check the logs and choose another port.",
+      "configuration": "The MCP settings could not be updated. Check the logs and try again."
     }
   },
   "mine-on-app-start": {
@@ -265,6 +272,7 @@
   "l2": {
     "status": "Layer 2",
     "pin-required": "You must set a PIN to use Layer 2",
+    "pin-loading": "Checking whether a PIN is set…",
     "set-pin": "Set a PIN",
     "enable-description": "Layer 2 uses a wallet made from your existing seed words. You'll be asked for your PIN.",
     "enable": "Enable Layer 2",
@@ -273,6 +281,10 @@
     "unlock": "Unlock Layer 2",
     "unlock-error": "Couldn't unlock Layer 2: ",
     "indexer": "Indexer",
+    "indexers": "Indexers",
+    "indexers-description": "Layer 2 connects to one of these at random and moves to the next if it stops responding. Clear them all to use the defaults.",
+    "indexer-add": "Add an indexer URL",
+    "indexer-remove": "Remove indexer",
     "indexer-error": "Invalid indexer URL: {{reason}}",
     "seed-words": "Seed words",
     "seed-note-l1": "Your Ootle wallet uses the same seed words as your Tari wallet.",
