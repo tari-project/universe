@@ -386,6 +386,14 @@ jobs:
             exit 1
           }
 
+      - name: Use unsigned bundled Windows installer when signing is unavailable
+        if: ${{ ( startsWith(runner.os,'Windows') ) && ( env.AZURE_TENANT_ID == '' ) }}
+        env:
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+        shell: bash
+        run: |
+          mv -v "./tari-win-bundler/${TARI_UNIVERSE_BUNDLER_NAME}_unsigned.exe" "./tari-win-bundler/${TARI_UNIVERSE_BUNDLER_NAME}.exe"
+
       - name: Locate artifacts path
         continue-on-error: true
         env:
