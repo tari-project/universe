@@ -44,7 +44,7 @@
             "capabilities": ["desktop-capability", "default", "migrated"],
             "dangerousDisableAssetCspModification": ["style-src"],
             "csp": {
-                "default-src": "'self' tauri: https: http://localhost:* http://127.0.0.1:*",
+                "default-src": "'self' https://tari.com",
                 "script-src": "'self' 'wasm-unsafe-eval'",
                 "style-src": "'self' 'unsafe-inline'",
                 "connect-src": [
@@ -69,7 +69,6 @@
                 "object-src": "'none'",
                 "base-uri": "'self'",
                 "form-action": "'self'",
-                "frame-src": "'self' https://tari.com",
                 "frame-ancestors": "'none'"
             },
             "assetProtocol": {
