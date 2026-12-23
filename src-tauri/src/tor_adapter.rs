@@ -525,10 +525,11 @@ mod tests {
         let mut adapter = TorAdapter::new(tx);
         adapter.config.use_bridges = true;
         let (process, _) = adapter
+            // Distinct config and log dirs: the path must be relative to data_dir, Tor's cwd.
             .spawn_inner(
-                data_dir.clone(),
-                data_dir.clone(),
                 data_dir,
+                temp.path().join("config"),
+                temp.path().join("logs"),
                 tor_dir.join("tor.exe"),
                 false,
             )
