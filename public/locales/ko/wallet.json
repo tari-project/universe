@@ -335,7 +335,6 @@
       "foreign": "이 지갑이 보유하지 않은 청구 키로 전송됨",
       "rejected": "청구 거부됨",
       "confirmed": "청구 확인됨",
-      "not-yet-claimable": "L2에서 아직 이 소각을 확인하지 못했습니다. esmeralda에서는 L2가 L1보다 100블록 늦으므로 잠시 후 다시 시도하세요.",
       "submitted": "청구가 제출되었습니다. 확인을 기다리는 중",
       "failed": "청구 실패",
       "approve": "청구 승인",

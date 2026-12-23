@@ -339,7 +339,6 @@
       "foreign": "An einen Claim-Schlüssel gesendet, den diese Wallet nicht besitzt",
       "rejected": "Anspruch abgelehnt",
       "confirmed": "Anspruch bestätigt",
-      "not-yet-claimable": "Der L2 hat diesen Burn noch nicht gesehen. Auf esmeralda folgt er L1 mit 100 Blöcken Abstand, versuche es später erneut.",
       "submitted": "Anspruch übermittelt, warte auf Bestätigung",
       "failed": "Beanspruchen fehlgeschlagen",
       "approve": "Anspruch genehmigen",

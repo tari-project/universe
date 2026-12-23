@@ -343,7 +343,6 @@
       "foreign": "Enviada para uma chave de reivindicação que esta carteira não possui",
       "rejected": "Reivindicação rejeitada",
       "confirmed": "Reivindicação confirmada",
-      "not-yet-claimable": "A L2 ainda não viu esta queima. Na esmeralda ela segue a L1 com 100 blocos de atraso, tente novamente daqui a pouco.",
       "submitted": "Reivindicação enviada, aguardando confirmação",
       "failed": "Falha na reivindicação",
       "approve": "Aprovar reivindicação",
