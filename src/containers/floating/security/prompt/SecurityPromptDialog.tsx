@@ -39,7 +39,7 @@ export default function SecurityPromptDialog() {
         if (isMandatory) {
             return;
         }
-        Promise.resolve(invoke('set_security_warning_dismissed')).then(() => {
+        invoke('set_security_warning_dismissed').then(() => {
             setModal(null);
         });
     }

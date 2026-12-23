@@ -33,7 +33,7 @@ export default function SeedPhrase() {
             return;
         }
         if (seedPhrase?.length && seedPhrase?.length > 0) return;
-        Promise.resolve(invoke('get_seed_words'))
+        invoke('get_seed_words')
             .then((r) => {
                 if (r?.length) {
                     setSeedPhrase(r);

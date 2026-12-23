@@ -61,14 +61,6 @@ export function getIsWalletSecured(isExchangeMinerOverride?: boolean): boolean {
     return isWalletSecured(is_pin_locked, is_seed_backed_up, isExchangeMiner);
 }
 
-export function useIsWalletSecured(isExchangeMinerOverride?: boolean): boolean {
-    const pinLocked = useWalletStore((s) => s.is_pin_locked);
-    const seedBackedUp = useWalletStore((s) => s.is_seed_backed_up);
-    const storeExchangeMiner = useExchangeStore((s) => s.currentExchangeMinerId !== 'universal');
-    const isExchangeMiner = isExchangeMinerOverride ?? storeExchangeMiner;
-    return isWalletSecured(pinLocked, seedBackedUp, isExchangeMiner);
-}
-
 export function getIsWalletSecurityMandatory(isExchangeMinerOverride?: boolean): boolean {
     const { account_balance, is_pin_locked, is_seed_backed_up } = useWalletStore.getState();
     const isExchangeMiner =
@@ -87,7 +79,7 @@ export function useIsWalletSecurityMandatory(isExchangeMinerOverride?: boolean):
 
 export function openCreatePinFlow(): void {
     useSecurityStore.setState({ modal: 'create_pin' });
-    void Promise.resolve(invoke('create_pin')).catch((error) => {
+    invoke('create_pin').catch((error) => {
         console.error('Failed to create PIN:', error);
     });
 }
@@ -152,8 +144,5 @@ export function closePinPrompt(id: number) {
     const { modal, pinPromptId } = useSecurityStore.getState();
     if (pinPromptId === id && (modal === 'enter_pin' || modal === 'create_pin')) {
         useSecurityStore.setState({ modal: null, pinContext: null });
-        if (modal === 'create_pin') {
-            enforceMandatoryWalletSecurity();
-        }
     }
 }

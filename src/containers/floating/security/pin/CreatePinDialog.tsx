@@ -1,5 +1,4 @@
 import { respondToPin, useIsWalletSecurityMandatory, useSecurityStore } from '@app/store/useSecurityStore.ts';
-import { useWalletStore } from '@app/store/useWalletStore.ts';
 import { Dialog, DialogContent } from '@app/components/elements/dialog/Dialog.tsx';
 import { Header, Wrapper } from './styles.ts';
 import { useState } from 'react';
@@ -28,8 +27,7 @@ export default function CreatePinDialog() {
     }
 
     function handleSubmit(pin: string) {
-        Promise.resolve(respondToPin(pin)).then(() => {
-            useWalletStore.setState({ is_pin_locked: true });
+        respondToPin(pin).then(() => {
             if (!showComplete) {
                 setShowComplete(true);
             } else {

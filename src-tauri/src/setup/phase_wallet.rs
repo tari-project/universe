@@ -232,12 +232,6 @@ impl SetupPhaseImpl for WalletSetupPhase {
     }
 
     async fn finalize_setup(&self) -> Result<(), Error> {
-        let config_wallet = ConfigWallet::content().await;
-        let is_pin_locked = PinManager::pin_locked().await;
-        EventsEmitter::emit_pin_locked(is_pin_locked).await;
-        let is_seed_backed_up = *config_wallet.seed_backed_up();
-        EventsEmitter::emit_seed_backed_up(is_seed_backed_up).await;
-
         let progress_stepper = self.progress_stepper.lock().await;
         let setup_warnings = progress_stepper.get_setup_warnings();
         if setup_warnings.is_empty() {

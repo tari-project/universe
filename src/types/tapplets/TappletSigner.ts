@@ -1,4 +1,11 @@
-import { BackendBridgeTransaction, setError as setStoreError, useConfigUIStore, useWalletStore } from '@app/store';
+import {
+    BackendBridgeTransaction,
+    enforceMandatoryWalletSecurity,
+    getIsWalletSecurityMandatory,
+    setError as setStoreError,
+    useConfigUIStore,
+    useWalletStore,
+} from '@app/store';
 import { invoke } from '@tauri-apps/api/core';
 import { t } from 'i18next';
 import { addToast } from '@app/components/ToastStack/useToastStore';
@@ -325,6 +332,7 @@ export class TappletSigner {
     }
 
     public async sendOneSided(req: SendOneSidedRequest): Promise<boolean> {
+        if (enforceMandatoryWalletSecurity()) throw new TappletSignerRejection('denied');
         this.startTappletSend();
         let outcome: SendOutcome = 'none';
         try {

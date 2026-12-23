@@ -209,7 +209,9 @@ describe('Mandatory PIN and seed backup once the wallet has funds (#3509)', () =
         fireEvent.click(screen.getByTestId('pin-create-submit'));
 
         await waitFor(() => expect(emit).toHaveBeenCalledWith('pin-dialog-response', { id: 99, pin: '123456' }));
-        await waitFor(() => expect(useWalletStore.getState().is_pin_locked).toBe(true));
+        // Answering the prompt alone doesn't mark the PIN set; the backend's PinLocked event does.
+        expect(useWalletStore.getState().is_pin_locked).toBe(false);
+        handlePinLocked(true);
 
         // Complete screen can now be closed via Continue
         const continueBtn = await screen.findByText('complete.continue');

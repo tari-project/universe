@@ -63,7 +63,7 @@ export function VerifySeedPhrase({ words }: VerifySeedPhraseProps) {
     };
 
     const handleSubmit = async () => {
-        await Promise.resolve(invoke('set_seed_backed_up')).then(() => {
+        await invoke('set_seed_backed_up').then(() => {
             useWalletStore.setState({ is_seed_backed_up: true });
             setModal(null);
         });
