@@ -5,8 +5,8 @@ import { CopySVG } from '@app/assets/icons/copy';
 import { useCopyToClipboard } from '@app/hooks/helpers/useCopyToClipboard.ts';
 import { useWalletStore } from '@app/store';
 import { truncateMiddle } from '@app/utils';
-import { offset, useFloating, useHover, useInteractions } from '@floating-ui/react';
-import { AddressTooltip, ActionButton } from './styles.ts';
+import { FloatingPortal, offset, useFloating, useHover, useInteractions } from '@floating-ui/react';
+import { AddressTooltip, AddressTooltipPosition, ActionButton } from './styles.ts';
 
 export default function ActionCopyAddress() {
     const { t } = useTranslation('wallet');
@@ -40,15 +40,23 @@ export default function ActionCopyAddress() {
         <>
             <AnimatePresence>
                 {showAdress && (
-                    <div ref={refs.setFloating} {...getFloatingProps()} style={floatingStyles}>
-                        <AddressTooltip
-                            initial={{ opacity: 0, x: 10 }}
-                            animate={{ opacity: 1, x: 0 }}
-                            exit={{ opacity: 0, x: 10 }}
+                    // Portalled so the open L2 wallet panel, a later stacking context, can't cover it.
+                    <FloatingPortal>
+                        <AddressTooltipPosition
+                            ref={refs.setFloating}
+                            {...getFloatingProps()}
+                            style={floatingStyles}
+                            data-testid="wallet-copy-address-tooltip"
                         >
-                            {!isCopied ? displayAddress : t('receive.copy-address-success')}
-                        </AddressTooltip>
-                    </div>
+                            <AddressTooltip
+                                initial={{ opacity: 0, x: 10 }}
+                                animate={{ opacity: 1, x: 0 }}
+                                exit={{ opacity: 0, x: 10 }}
+                            >
+                                {!isCopied ? displayAddress : t('receive.copy-address-success')}
+                            </AddressTooltip>
+                        </AddressTooltipPosition>
+                    </FloatingPortal>
                 )}
             </AnimatePresence>
             <ActionButton
