@@ -109,8 +109,10 @@ jobs:
       # into the env file it compiles instead. Same split as release.yml:
       # release branches get the production secrets, everything else the beta
       # ones. Empty values (e.g. a fork without the secrets) keep the committed
-      # line.
+      # line. A manual run of some other ref (e.g. a PR) gets no secrets: that
+      # ref's manifest could copy them out of the build.
       - name: Apply build secrets
+        if: ${{ !inputs.ref }}
         env:
           TARI_NETWORK: ${{ inputs.tari_network }}
           IS_RELEASE: ${{ startsWith(github.ref, 'refs/heads/release') }}
