@@ -98,7 +98,7 @@ test.describe('Send Transaction Flow', () => {
     await amountInput.fill('1');
     await page.locator(sel.send.messageInput).fill('validation-check');
     await expect(submitBtn).toBeEnabled({ timeout: 5_000 });
-    await expect(submitBtn).toHaveText(/Send Tari/i);
+    await expect(submitBtn).toHaveText(/Review/i);
 
     // Close the modal without sending — this test only covers validation.
     await page.keyboard.press('Escape');
