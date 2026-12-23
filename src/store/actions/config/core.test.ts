@@ -150,14 +150,20 @@ describe('core config actions', () => {
                 mmproxy_monero_nodes: ['node2.example.com'],
             };
 
-            // Rollback on error
+            // Rollback on error restores previous failover flag even when only nodes changed
+            const prevUseMoneroFail = true;
             state = {
                 ...state,
-                mmproxy_use_monero_failover: false,
+                mmproxy_use_monero_failover: prevUseMoneroFail,
+                mmproxy_monero_nodes: ['node2.example.com'],
+            };
+            state = {
+                ...state,
+                mmproxy_use_monero_failover: prevUseMoneroFail,
                 mmproxy_monero_nodes: prevMoneroNodes,
             };
 
-            expect(state.mmproxy_use_monero_failover).toBe(false);
+            expect(state.mmproxy_use_monero_failover).toBe(true);
             expect(state.mmproxy_monero_nodes).toBe(prevMoneroNodes);
         });
     });

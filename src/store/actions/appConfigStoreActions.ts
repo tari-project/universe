@@ -570,6 +570,15 @@ export const changeCpuPoolConfiguration = async (updatedConfig: BasePoolData) =>
     } catch (e) {
         console.error('Could not update CPU pool configuration', e);
         setError('Could not update CPU pool configuration');
+        if (previousCpuPoolData) {
+            useConfigPoolsStore.setState((c) => ({
+                ...c,
+                cpu_pools: {
+                    ...availableCpuPools,
+                    [previousCpuPoolData.pool_type]: previousCpuPoolData,
+                },
+            }));
+        }
     }
 };
 
@@ -621,6 +630,15 @@ export const changeGpuPoolConfiguration = async (updatedConfig: BasePoolData) =>
     } catch (e) {
         console.error('Could not update GPU pool configuration', e);
         setError('Could not update GPU pool configuration');
+        if (previousGpuPoolData) {
+            useConfigPoolsStore.setState((c) => ({
+                ...c,
+                gpu_pools: {
+                    ...availableGpuPools,
+                    [previousGpuPoolData.pool_type]: previousGpuPoolData,
+                },
+            }));
+        }
     }
 };
 
