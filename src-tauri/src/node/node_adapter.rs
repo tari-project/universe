@@ -585,30 +585,26 @@ impl StatusMonitor for NodeStatusMonitor {
         }
 
         if let Some(ref base_path) = self.base_path {
-            let node_network_dir = base_path
-                .join("node")
-                .join(Network::get_current().to_string().to_lowercase());
-            for dir in node_unhealthy_cleanup_dirs(&node_network_dir) {
-                let _unused = fs::remove_dir_all(dir).await;
-            }
+            remove_unhealthy_node_state(base_path).await;
         }
 
         Ok(HandleUnhealthyResult::Continue)
     }
 }
 
-/// Directories the local node may drop when it is restarted after a failed health check.
+/// Drops the local node's state before it is restarted after a failed health check.
 ///
 /// `tor-data` is deliberately absent: it is the external Tor process's DataDirectory and holds
 /// `control_auth_cookie`. Tor is not restarted with the node, so deleting it leaves a running Tor
 /// whose control port still advertises cookie auth while the cookie file is gone; the restarted
 /// node then cannot read `control_auth=cookie=@<path>` and exits again.
-fn node_unhealthy_cleanup_dirs(node_network_dir: &Path) -> [PathBuf; 3] {
-    [
-        node_network_dir.join("peer_db"),
-        node_network_dir.join("libtor"),
-        node_network_dir.join("config"),
-    ]
+async fn remove_unhealthy_node_state(base_path: &Path) {
+    let node_network_dir = base_path
+        .join("node")
+        .join(Network::get_current().to_string().to_lowercase());
+    for dir in ["peer_db", "libtor", "config"] {
+        let _unused = fs::remove_dir_all(node_network_dir.join(dir)).await;
+    }
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -902,8 +898,12 @@ mod tests {
     #[tokio::test]
     async fn unhealthy_cleanup_drops_node_state_but_keeps_tor_data() {
         let temp = tempfile::tempdir().expect("tempdir");
-        let node_network_dir = temp.path().join("node").join("mainnet");
-        for dir in node_unhealthy_cleanup_dirs(&node_network_dir) {
+        let node_network_dir = temp
+            .path()
+            .join("node")
+            .join(Network::get_current().to_string().to_lowercase());
+        for dir in ["peer_db", "libtor", "config"] {
+            let dir = node_network_dir.join(dir);
             std::fs::create_dir_all(&dir).expect("create node state dir");
             std::fs::write(dir.join("state"), b"x").expect("write node state file");
         }
@@ -912,9 +912,7 @@ mod tests {
         let cookie = tor_data.join("control_auth_cookie");
         std::fs::write(&cookie, [0xab; 32]).expect("write cookie");
 
-        for dir in node_unhealthy_cleanup_dirs(&node_network_dir) {
-            let _unused = fs::remove_dir_all(dir).await;
-        }
+        remove_unhealthy_node_state(temp.path()).await;
 
         assert!(cookie.exists(), "tor-data/control_auth_cookie must survive");
         assert!(!node_network_dir.join("peer_db").exists());
