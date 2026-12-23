@@ -43,12 +43,21 @@ export interface SendOneSidedRequest {
 }
 
 /** Amounts are micro XTR as decimal strings. */
-export interface SendOotleStealthRequest {
-    amount: string;
-    address: string;
-    /** UUID v4 the bridge matches the deposit by. */
-    payRef: string;
-}
+export type SendOotleStealthRequest =
+    | {
+          amount: string;
+          address: string;
+          /** UUID v4 the bridge matches the deposit by. */
+          payRef: string;
+          visibility?: 'private';
+      }
+    | {
+          amount: string;
+          address: string;
+          /** Revealed transfers have no memo, so they cannot carry a bridge order ID. */
+          payRef?: never;
+          visibility: 'public';
+      };
 
 export interface WaitOotleTransactionRequest {
     transactionId: string;

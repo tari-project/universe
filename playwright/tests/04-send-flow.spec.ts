@@ -143,7 +143,7 @@ test.describe('Send Transaction Flow', () => {
     // that survives truncation. The profile is wiped per run and this is
     // the only test that sends, so the prefix is unambiguous.
     const TX_PREFIX = 'pw-send-';
-    const txRow = page.getByText(new RegExp(TX_PREFIX)).first();
+    const txRow = page.locator('[data-testid="tx-row-sent"]:visible').filter({ hasText: TX_PREFIX }).first();
     // The wallet is usually still scanning the blocks ensureBalance mined, and
     // each one adds a coinbase row above the send row, pushing it below the
     // virtualized fold where locators can't see it. Filter the history to
@@ -157,11 +157,7 @@ test.describe('Send Transaction Flow', () => {
     await txRow.waitFor({ state: 'visible', timeout: 30_000 });
 
     // --- Transaction details open from the row (hover-revealed button) ---
-    const rowContainer = page
-      .locator('[data-index]')
-      .filter({ hasText: new RegExp(TX_PREFIX) })
-      .first();
-    await rowContainer.hover({ force: true });
+    await txRow.hover({ force: true });
     const detailsBtn = page.locator(sel.send.rowDetails).first();
     const detailsVisible = await detailsBtn.waitFor({ state: 'visible', timeout: 5_000 }).then(
       () => true,

@@ -1,4 +1,4 @@
-import { test, expect } from '../helpers/fixtures';
+import { test, expect, markFixtureSeedBackedUp } from '../helpers/fixtures';
 import { sel } from '../helpers/selectors';
 import { TEST_WALLET } from '../helpers/test-wallet';
 import { enterPinDigits, TEST_PIN, WRONG_PIN } from '../helpers/pin';
@@ -93,6 +93,7 @@ test.describe('Wallet Integrity', () => {
 
     await expect(page.getByText(/all done/i).first()).toBeVisible({ timeout: 15_000 });
     await page.getByText('Continue to Tari Universe').first().click({ timeout: 5_000 });
+    await markFixtureSeedBackedUp(page);
     await openSettingsTab(page, 'wallet');
     await expect(page.locator(sel.settings.setupPin)).not.toBeVisible({ timeout: 60_000 });
   });
