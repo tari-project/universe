@@ -477,17 +477,16 @@ pub async fn set_external_tari_address(
     let new_external_tari_address =
         TariAddress::from_str(&address).map_err(|e| format!("Invalid Tari address: {e}"))?;
 
+    let _restart = SetupManager::get_instance().restart_safe_lock().await;
     SetupManager::get_instance()
         .shutdown_phases(vec![SetupPhase::Wallet, SetupPhase::CpuMining])
         .await;
 
     let result = InternalWallet::initialize_seedless(Some(new_external_tari_address)).await;
 
-    tauri::async_runtime::spawn(async move {
-        SetupManager::get_instance()
-            .resume_phases(vec![SetupPhase::Wallet, SetupPhase::CpuMining])
-            .await;
-    });
+    SetupManager::get_instance()
+        .resume_phases(vec![SetupPhase::Wallet, SetupPhase::CpuMining])
+        .await;
 
     result.map_err(InvokeError::from_anyhow)?;
 
@@ -2448,7 +2447,7 @@ pub async fn set_seed_backed_up() -> Result<(), String> {
 
 /*
  ********** TAPPLETS SECTION **********
-*/
+ */
 
 #[tauri::command]
 pub async fn launch_builtin_tapplet() -> Result<ActiveTapplet, String> {
@@ -3090,15 +3089,22 @@ mod pin_gate_tests {
     }
 
     #[test]
-    fn test_set_external_tari_address_parses_before_shutdown_and_resumes() {
+    fn test_set_external_tari_address_parses_before_locked_shutdown_and_resumes() {
         let body = command("set_external_tari_address");
         let parse_at = position_in(body, "TariAddress::from_str");
+        let lock_at = position_in(body, "restart_safe_lock().await");
         let shutdown_at = position_in(body, "shutdown_phases");
         let init_at = position_in(body, "InternalWallet::initialize_seedless");
-        let resume_at = position_in(body, "resume_phases");
-        assert!(parse_at < shutdown_at);
+        let resume_at = position_in(
+            body,
+            "resume_phases(vec![SetupPhase::Wallet, SetupPhase::CpuMining])\n        .await;",
+        );
+        let result_at = position_in(body, "result.map_err(InvokeError::from_anyhow)?;");
+        assert!(parse_at < lock_at);
+        assert!(lock_at < shutdown_at);
         assert!(shutdown_at < init_at);
         assert!(init_at < resume_at);
+        assert!(resume_at < result_at);
         assert!(!body[shutdown_at..resume_at].contains('?'));
     }
 }
