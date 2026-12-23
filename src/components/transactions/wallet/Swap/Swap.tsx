@@ -138,6 +138,7 @@ export const Swap = () => {
                         ref={iframeRef}
                         src={iframeUrl}
                         title="Swap Iframe"
+                        sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-downloads"
                         onLoad={handleSetTheme}
                     />
                 ) : (
