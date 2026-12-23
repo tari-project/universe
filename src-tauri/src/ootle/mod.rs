@@ -1077,7 +1077,7 @@ async fn auto_claim_burns(
                     let previous = attempts.get(&commitment).copied();
                     let not_yet = claim::is_not_yet_claimable_error(e);
                     let state = claim::after_auto_claim_error(previous, block_height, not_yet);
-                    warn!(target: LOG_TARGET, "L2 auto-claim of {commitment} failed, {state:?}: {e}");
+                    warn!(target: LOG_TARGET, "L2 auto-claim failed, {state:?}: {e}");
                     state
                 }
             };
