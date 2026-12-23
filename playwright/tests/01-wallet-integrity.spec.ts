@@ -1,6 +1,8 @@
 import { test, expect } from '../helpers/fixtures';
 import { sel } from '../helpers/selectors';
 import { TEST_WALLET } from '../helpers/test-wallet';
+import { enterPinDigits, TEST_PIN, WRONG_PIN } from '../helpers/pin';
+import { openSettingsTab } from '../helpers/settings';
 import type { Page } from '@playwright/test';
 
 /**
@@ -66,5 +68,32 @@ test.describe('Wallet Integrity', () => {
     await addressInput.waitFor({ state: 'visible', timeout: 10_000 });
 
     await expect(addressInput).toHaveValue(TEST_WALLET.address, { timeout: 30_000 });
+  });
+
+  test('create the wallet PIN before mining rewards arrive', async ({ appPage: page }) => {
+    await openWalletSettings(page);
+    await page.locator(sel.settings.setupPin).click({ timeout: 10_000 });
+
+    await expect(page.getByText('Create your Wallet PIN').first()).toBeVisible({ timeout: 15_000 });
+    await enterPinDigits(page, TEST_PIN);
+    await page.locator(sel.pin.createSubmit).click({ timeout: 5_000 });
+
+    await expect(page.getByText('Confirm your PIN').first()).toBeVisible({ timeout: 10_000 });
+    await enterPinDigits(page, WRONG_PIN);
+    await expect(page.locator(sel.pin.error)).toBeVisible({ timeout: 5_000 });
+    await expect(page.locator(sel.pin.createSubmit)).toBeDisabled();
+
+    await page.locator(sel.pin.createSecondary).click({ timeout: 5_000 });
+    await expect(page.getByText('Create your Wallet PIN').first()).toBeVisible({ timeout: 10_000 });
+    await enterPinDigits(page, TEST_PIN);
+    await page.locator(sel.pin.createSubmit).click({ timeout: 5_000 });
+    await expect(page.getByText('Confirm your PIN').first()).toBeVisible({ timeout: 10_000 });
+    await enterPinDigits(page, TEST_PIN);
+    await page.locator(sel.pin.createSubmit).click({ timeout: 5_000 });
+
+    await expect(page.getByText(/all done/i).first()).toBeVisible({ timeout: 15_000 });
+    await page.getByText('Continue to Tari Universe').first().click({ timeout: 5_000 });
+    await openSettingsTab(page, 'wallet');
+    await expect(page.locator(sel.settings.setupPin)).not.toBeVisible({ timeout: 60_000 });
   });
 });

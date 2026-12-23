@@ -2,20 +2,12 @@ import { test, expect } from '../helpers/fixtures';
 import { sel } from '../helpers/selectors';
 import { TEST_WALLET } from '../helpers/test-wallet';
 import { openSettingsTab, setToggleState } from '../helpers/settings';
-import { enterPinDigits, answerPinPrompt, TEST_PIN, WRONG_PIN } from '../helpers/pin';
+import { answerPinPrompt, TEST_PIN, WRONG_PIN } from '../helpers/pin';
 import { ensureBalance } from '../helpers/wait-for';
 import { McpClient, waitForMcpUp } from '../helpers/mcp-client';
 import type { Page } from '@playwright/test';
 
-/**
- * Security PIN — runs LAST in the suite (file naming keeps it last;
- * workers: 1). Setting the PIN is IRREVERSIBLE for the profile, exactly
- * like production: every earlier spec exercises the no-PIN paths, this
- * spec sets the PIN once and then verifies each PIN *delta* (the gates),
- * mirroring the handbook's hard ordering rule.
- *
- * Serial: later tests depend on the PIN (and the MCP token) existing.
- */
+/** Security gates after 01-wallet-integrity created the PIN before mining. */
 test.describe.serial('Security PIN', () => {
   let mcpToken = '';
 
@@ -42,49 +34,6 @@ test.describe.serial('Security PIN', () => {
     }
     throw new Error(`Address validation did not resolve within ${timeout}ms`);
   }
-
-  test('stage funds while the wallet is still PIN-free', async ({ appPage: page }) => {
-    test.setTimeout(600_000);
-    // The send-gate and MCP-approval tests below need spendable funds;
-    // mining first keeps every later test focused on its PIN delta.
-    await ensureBalance(page, 3, 300_000);
-  });
-
-  test('create the PIN, with confirm-mismatch validation', async ({ appPage: page }) => {
-    await openSettingsTab(page, 'wallet');
-    await page.locator(sel.settings.setupPin).click({ timeout: 10_000 });
-
-    // --- Create step ---
-    await expect(page.getByText('Create your Wallet PIN').first()).toBeVisible({ timeout: 15_000 });
-    await enterPinDigits(page, TEST_PIN);
-    await page.locator(sel.pin.createSubmit).click({ timeout: 5_000 });
-
-    // --- Confirm step: a wrong PIN is caught inline ---
-    await expect(page.getByText('Confirm your PIN').first()).toBeVisible({ timeout: 10_000 });
-    await enterPinDigits(page, WRONG_PIN);
-    await expect(page.locator(sel.pin.error)).toBeVisible({ timeout: 5_000 });
-    await expect(page.locator(sel.pin.createSubmit)).toBeDisabled();
-
-    // --- "Enter a new PIN" returns to the create step ---
-    await page.locator(sel.pin.createSecondary).click({ timeout: 5_000 });
-    await expect(page.getByText('Create your Wallet PIN').first()).toBeVisible({ timeout: 10_000 });
-
-    // --- Create + confirm correctly ---
-    await enterPinDigits(page, TEST_PIN);
-    await page.locator(sel.pin.createSubmit).click({ timeout: 5_000 });
-    await expect(page.getByText('Confirm your PIN').first()).toBeVisible({ timeout: 10_000 });
-    await enterPinDigits(page, TEST_PIN);
-    await page.locator(sel.pin.createSubmit).click({ timeout: 5_000 });
-
-    // --- Done ---
-    await expect(page.getByText(/all done/i).first()).toBeVisible({ timeout: 15_000 });
-    await page.getByText('Continue to Tari Universe').first().click({ timeout: 5_000 });
-
-    // The setup section disappears once a PIN exists. Creating the PIN
-    // re-encrypts the seed (argon2) — allow it real time.
-    await openSettingsTab(page, 'wallet');
-    await expect(page.locator(sel.settings.setupPin)).not.toBeVisible({ timeout: 60_000 });
-  });
 
   test('seed words are PIN-gated: wrong PIN keeps them hidden', async ({ appPage: page }) => {
     await openSettingsTab(page, 'wallet');
