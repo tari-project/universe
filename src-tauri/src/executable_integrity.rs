@@ -24,7 +24,7 @@ use sha2::{Digest, Sha256};
 use std::{
     fs::File,
     io::{self, Read},
-    path::{Component, Path},
+    path::{Component, Path, PathBuf},
 };
 
 #[path = "pin_manifest.rs"]
@@ -120,8 +120,25 @@ fn invalid_json(error: serde_json::Error) -> io::Error {
     invalid(error.to_string())
 }
 
-/// Verify the actual child, including restart and device detection paths.
-pub fn verify_launch_path(path: &Path, selected_network: &str) -> io::Result<()> {
+/// Tor bundle file that carries the default bridge lines. Verified when read, not at launch.
+pub const TOR_PT_CONFIG: &str = "tor/pluggable_transports/pt_config.json";
+
+/// Pinned files that are content rather than executables. They are verified where they are
+/// read, so a missing or modified copy disables only that content and never blocks a launch.
+fn verified_at_launch(binary: &str, relative: &str) -> bool {
+    !(binary == "tor" && relative == TOR_PT_CONFIG)
+}
+
+struct CacheLocation {
+    root: PathBuf,
+    repo: String,
+    network: String,
+    version: String,
+    relative: String,
+}
+
+/// Splits `.../binaries/<repo>/<network>/<version>/<relative>` into its parts.
+fn cache_location(path: &Path) -> io::Result<CacheLocation> {
     let parts: Vec<_> = path.components().collect();
     let index = parts
         .iter()
@@ -136,22 +153,61 @@ pub fn verify_launch_path(path: &Path, selected_network: &str) -> io::Result<()>
         parts
             .get(index)
             .and_then(|part| part.as_os_str().to_str())
+            .map(str::to_string)
             .ok_or_else(|| invalid("Invalid executable cache path"))
     };
     let repo = text(index + 1)?;
     let network = text(index + 2)?;
+    // Also guarantees the slices below are in bounds.
+    let version = text(index + 3)?;
+    let relative: PathBuf = parts[index + 4..].iter().collect();
+    Ok(CacheLocation {
+        root: parts[..index + 4].iter().collect(),
+        repo,
+        network,
+        version,
+        relative: relative
+            .to_str()
+            .ok_or_else(|| invalid("Invalid executable filename"))?
+            .replace('\\', "/"),
+    })
+}
+
+/// Reads a pinned file from the same Tor bundle as `tor_binary`, rejecting it unless its bytes
+/// match the pin for that bundle's version, platform and network.
+#[allow(dead_code)] // Shared with process-wrapper, which only launches native executables.
+pub fn load_pinned_tor_file(tor_binary: &Path, relative: &str) -> io::Result<Vec<u8>> {
+    let location = cache_location(tor_binary)?;
+    if location.repo != "tor-binaries" {
+        return Err(invalid("Not a managed Tor binary"));
+    }
+    let (data, artifact_network) = record_for_network(&location.network)?;
+    load_pinned_content(
+        &location.root,
+        &data,
+        "tor",
+        &location.version,
+        platform_key()?,
+        artifact_network,
+        relative,
+    )
+}
+
+/// Verify the actual child, including restart and device detection paths.
+pub fn verify_launch_path(path: &Path, selected_network: &str) -> io::Result<()> {
+    let CacheLocation {
+        root,
+        repo,
+        network,
+        version,
+        relative,
+    } = cache_location(path)?;
     if network != selected_network {
         return Err(invalid(
             "Executable cache network does not match the selected network; resolve the binary again",
         ));
     }
-    let version = text(index + 3)?;
-    let relative: std::path::PathBuf = parts[index + 4..].iter().collect();
-    let relative = relative
-        .to_str()
-        .ok_or_else(|| invalid("Invalid executable filename"))?
-        .replace('\\', "/");
-    let binary = match repo {
+    let binary = match repo.as_str() {
         "xmrig" => "xmrig",
         "lolMiner-releases" => "lolminer",
         "TARI.Miner" => "tariminer",
@@ -163,11 +219,11 @@ pub fn verify_launch_path(path: &Path, selected_network: &str) -> io::Result<()>
         },
         _ => return Err(invalid("Unknown executable repository")),
     };
-    let (data, artifact_network) = record_for_network(network)?;
+    let (data, artifact_network) = record_for_network(&network)?;
     let hash = expected_hash(
         &data,
         binary,
-        version,
+        &version,
         platform_key()?,
         artifact_network,
         &relative,
@@ -178,15 +234,17 @@ pub fn verify_launch_path(path: &Path, selected_network: &str) -> io::Result<()>
     // These archives also carry runtime libraries, drivers, transports, and solver binaries.
     // Verify those pinned executable files whenever the selected executable is launched.
     if matches!(binary, "tor" | "xmrig" | "tariminer") {
-        let root: std::path::PathBuf = parts[..index + 4].iter().collect();
         let files = data["hashes"][binary]["platforms"][platform_key()?]
             .as_object()
             .ok_or_else(|| invalid("Missing executable artifact pins"))?;
-        for relative in files.keys() {
+        for relative in files
+            .keys()
+            .filter(|relative| verified_at_launch(binary, relative))
+        {
             let expected = expected_hash(
                 &data,
                 binary,
-                version,
+                &version,
                 platform_key()?,
                 artifact_network,
                 relative,
@@ -217,7 +275,7 @@ fn load_pinned_content(
     let bytes = std::fs::read(root.join(relative))?;
     if format!("{:x}", Sha256::digest(&bytes)) != expected.to_ascii_lowercase() {
         return Err(invalid(
-            "Bridge content SHA-256 mismatch; remove cached tapplet and reinstall using Universe",
+            "Pinned content SHA-256 mismatch; remove the cached files and reinstall using Universe",
         ));
     }
     Ok(bytes)
@@ -431,5 +489,65 @@ mod tests {
     #[test]
     fn test_version_records_current_versions_require_matching_pins() {
         pin_manifest::validate_version_records().expect("valid integrity test fixture");
+    }
+    #[test]
+    fn test_tor_pins_include_pt_config_for_every_platform() {
+        for source in VERSION_RECORDS {
+            let data: serde_json::Value =
+                serde_json::from_str(source).expect("valid integrity test fixture");
+            for platform in [
+                "linux-x86_64",
+                "windows-x86_64",
+                "macos-x86_64",
+                "macos-aarch64",
+            ] {
+                let hash = data["hashes"]["tor"]["platforms"][platform][TOR_PT_CONFIG].as_str();
+                assert!(
+                    hash.is_some_and(|hash| hash.len() == 64),
+                    "missing pt_config.json pin for {platform}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn test_launch_check_skips_tor_pt_config_only() {
+        assert!(!verified_at_launch("tor", TOR_PT_CONFIG));
+        assert!(verified_at_launch(
+            "tor",
+            "tor/pluggable_transports/lyrebird"
+        ));
+        assert!(verified_at_launch("tor", "tor/tor"));
+        assert!(verified_at_launch("xmrig", TOR_PT_CONFIG));
+    }
+
+    #[test]
+    fn test_load_pinned_tor_file_rejects_unpinned_bytes_and_missing_file() {
+        let root = tempfile::tempdir().expect("create cache fixture");
+        let tor_dir = root.path().join("binaries/tor-binaries/mainnet/16.0/tor");
+        std::fs::create_dir_all(tor_dir.join("pluggable_transports"))
+            .expect("create cache fixture");
+        let tor = tor_dir.join("tor");
+        let missing = load_pinned_tor_file(&tor, TOR_PT_CONFIG).expect_err("file is absent");
+        assert_eq!(missing.kind(), io::ErrorKind::NotFound);
+        std::fs::write(tor_dir.join("pluggable_transports/pt_config.json"), b"{}")
+            .expect("write cache fixture");
+        let tampered =
+            load_pinned_tor_file(&tor, TOR_PT_CONFIG).expect_err("bytes do not match the pin");
+        assert_eq!(tampered.kind(), io::ErrorKind::PermissionDenied);
+        assert!(load_pinned_tor_file(&tor, "tor/pluggable_transports/unlisted.json").is_err());
+        assert!(
+            load_pinned_tor_file(&tor, "../16.0/tor/pluggable_transports/pt_config.json").is_err()
+        );
+    }
+
+    #[test]
+    fn test_load_pinned_tor_file_outside_tor_cache_rejects() {
+        let error = load_pinned_tor_file(
+            Path::new("/cache/binaries/xmrig/mainnet/16.0/tor/tor"),
+            TOR_PT_CONFIG,
+        )
+        .expect_err("not a tor cache");
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
     }
 }

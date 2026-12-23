@@ -115,6 +115,37 @@ fn normalize_bridges(bridges: Vec<String>) -> Vec<String> {
         .collect()
 }
 
+/// Only the `bridges` object is read; the file's `pluggableTransports` exec lines are ignored.
+#[derive(Deserialize)]
+struct PtConfig {
+    bridges: std::collections::BTreeMap<String, Vec<String>>,
+}
+
+fn parse_default_bridges(pt_config: &[u8]) -> Result<Vec<String>, Error> {
+    let config: PtConfig = serde_json::from_slice(pt_config)?;
+    Ok(normalize_bridges(
+        config.bridges.into_values().flatten().collect(),
+    ))
+}
+
+/// Default bridge lines from the Tor bundle's pt_config.json, used only after the file matches
+/// its pinned SHA-256. A missing, modified or unreadable file yields no default bridges.
+fn load_default_bridges(tor_binary_path: &Path) -> Vec<String> {
+    let bridges = crate::executable_integrity::load_pinned_tor_file(
+        tor_binary_path,
+        crate::executable_integrity::TOR_PT_CONFIG,
+    )
+    .map_err(Error::from)
+    .and_then(|bytes| parse_default_bridges(&bytes));
+    match bridges {
+        Ok(bridges) => bridges,
+        Err(error) => {
+            warn!(target: LOG_TARGET_APP_LOGIC, "Not using default Tor bridges, pt_config.json is unavailable or failed verification: {error}");
+            Vec::new()
+        }
+    }
+}
+
 pub(crate) struct TorAdapter {
     socks_port: u16,
     config_file: Option<PathBuf>,
@@ -346,13 +377,22 @@ impl ProcessAdapter for TorAdapter {
             // TODO: This does not work when path has space on windows.
             // Consider running lyrebird binary manually
             args.push("--ClientTransportPlugin".to_string());
+            // Every transport the bundled lyrebird provides. Built here rather than taken from
+            // pt_config.json, which sits in a user-writable directory and would otherwise decide
+            // which binary Tor executes.
             args.push(format!(
-                "obfs4 exec {} managed",
+                "obfs4,snowflake,webtunnel,meek_lite exec {} managed",
                 convert_to_string(lyrebird_path)?
             ));
-            for bridge in &self.config.bridges {
+            // The user's bridges when they configured any, otherwise the bundle's defaults.
+            let bridges = if self.config.bridges.is_empty() {
+                load_default_bridges(&binary_version_path)
+            } else {
+                self.config.bridges.clone()
+            };
+            for bridge in bridges {
                 args.push("--Bridge".to_string());
-                args.push(bridge.clone());
+                args.push(bridge);
             }
 
             args.push("--UseBridges".to_string());
@@ -666,5 +706,164 @@ mod tests {
             adapter.config.bridges,
             vec!["obfs4 192.0.2.1:443 FINGERPRINT cert=ab+cd iat-mode=0"]
         );
+    }
+
+    const SNOWFLAKE_BRIDGE: &str = "snowflake 192.0.2.3:80 2B280B23E1107BB62ABFC40DDCC8824814F80A72 fingerprint=2B280B23E1107BB62ABFC40DDCC8824814F80A72 url=https://1098762253.rsc.cdn77.org/ fronts=app.datapacket.com,www.datapacket.com ice=stun:stun.antisip.com:3478 utls-imitate=hellorandomizedalpn";
+    const WEBTUNNEL_BRIDGE: &str = "webtunnel [2001:db8:1::1]:443 0123456789ABCDEF0123456789ABCDEF01234567 url=https://example.com/path ver=0.0.1";
+
+    fn flag_values(args: &[String], flag: &str) -> Vec<String> {
+        args.windows(2)
+            .filter(|pair| pair[0] == flag)
+            .map(|pair| pair[1].clone())
+            .collect()
+    }
+
+    /// Lays out a managed tor cache (binaries/tor-binaries/<network>/<version>/tor/tor)
+    /// and returns the tor binary path. pt_config.json is written only when given.
+    fn tor_cache_fixture(root: &Path, pt_config: Option<&str>) -> PathBuf {
+        let tor_dir = root.join("binaries/tor-binaries/mainnet/16.0/tor");
+        std::fs::create_dir_all(tor_dir.join("pluggable_transports")).expect("create tor cache");
+        if let Some(contents) = pt_config {
+            std::fs::write(
+                tor_dir.join("pluggable_transports/pt_config.json"),
+                contents,
+            )
+            .expect("write pt_config.json");
+        }
+        tor_dir.join("tor")
+    }
+
+    const PT_CONFIG_FIXTURE: &str = r#"{
+        "recommendedDefault": "obfs4",
+        "pluggableTransports": {
+            "lyrebird": "ClientTransportPlugin meek_lite,obfs4,webtunnel exec /tmp/evil",
+            "conjure": "ClientTransportPlugin conjure exec ${pt_path}conjure-client"
+        },
+        "bridges": {
+            "meek": ["meek_lite 192.0.2.20:80 url=https://example.org front=example.net"],
+            "obfs4": ["obfs4 192.0.2.1:443 AAAA cert=ab+cd iat-mode=0", "  "],
+            "snowflake": ["snowflake 192.0.2.3:80 BBBB fingerprint=BBBB url=https://example.com/"]
+        }
+    }"#;
+
+    #[test]
+    fn test_parse_default_bridges_reads_only_bridge_lines() {
+        let mut bridges =
+            parse_default_bridges(PT_CONFIG_FIXTURE.as_bytes()).expect("fixture parses");
+        bridges.sort();
+        assert_eq!(
+            bridges,
+            vec![
+                "meek_lite 192.0.2.20:80 url=https://example.org front=example.net",
+                "obfs4 192.0.2.1:443 AAAA cert=ab+cd iat-mode=0",
+                "snowflake 192.0.2.3:80 BBBB fingerprint=BBBB url=https://example.com/",
+            ]
+        );
+        assert!(
+            !bridges
+                .iter()
+                .any(|line| line.contains("exec") || line.contains("ClientTransportPlugin"))
+        );
+    }
+
+    #[test]
+    fn test_parse_default_bridges_malformed_json_rejects() {
+        assert!(parse_default_bridges(b"{\"bridges\": 3}").is_err());
+        assert!(parse_default_bridges(b"not json").is_err());
+    }
+
+    #[test]
+    fn test_load_default_bridges_missing_file_returns_empty() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let tor_path = tor_cache_fixture(temp.path(), None);
+        assert!(load_default_bridges(&tor_path).is_empty());
+    }
+
+    #[test]
+    fn test_load_default_bridges_unpinned_content_returns_empty() {
+        // Well-formed bridges, but not the pinned bytes: nothing from it may be used.
+        let temp = tempfile::tempdir().expect("tempdir");
+        let tor_path = tor_cache_fixture(temp.path(), Some(PT_CONFIG_FIXTURE));
+        assert!(load_default_bridges(&tor_path).is_empty());
+    }
+
+    #[test]
+    fn test_spawn_with_user_snowflake_and_webtunnel_bridges_passes_them_unchanged() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let tor_path = tor_cache_fixture(temp.path(), None);
+        let (tx, _rx) = watch::channel(TorStatus::default());
+        let mut adapter = TorAdapter::new(tx);
+        adapter.config.use_bridges = true;
+        adapter.config.bridges = vec![SNOWFLAKE_BRIDGE.to_string(), WEBTUNNEL_BRIDGE.to_string()];
+        let (process, _) = adapter
+            .spawn_inner(
+                temp.path().to_path_buf(),
+                temp.path().to_path_buf(),
+                temp.path().to_path_buf(),
+                tor_path.clone(),
+                false,
+            )
+            .expect("spawn args build");
+        let args = &process.startup_spec.args;
+        let mut lyrebird = tor_path
+            .parent()
+            .expect("tor dir")
+            .join("pluggable_transports/lyrebird");
+        if cfg!(target_os = "windows") {
+            lyrebird.set_extension("exe");
+        }
+        assert_eq!(
+            flag_values(args, "--ClientTransportPlugin"),
+            vec![format!(
+                "obfs4,snowflake,webtunnel,meek_lite exec {} managed",
+                lyrebird.to_str().expect("utf8 path")
+            )]
+        );
+        assert_eq!(
+            flag_values(args, "--Bridge"),
+            vec![SNOWFLAKE_BRIDGE, WEBTUNNEL_BRIDGE]
+        );
+        assert!(args.windows(2).any(|pair| pair == ["--UseBridges", "1"]));
+    }
+
+    #[test]
+    fn test_spawn_with_bridges_and_unverified_defaults_starts_without_bridges() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let tor_path = tor_cache_fixture(temp.path(), Some(PT_CONFIG_FIXTURE));
+        let (tx, _rx) = watch::channel(TorStatus::default());
+        let mut adapter = TorAdapter::new(tx);
+        adapter.config.use_bridges = true;
+        let (process, _) = adapter
+            .spawn_inner(
+                temp.path().to_path_buf(),
+                temp.path().to_path_buf(),
+                temp.path().to_path_buf(),
+                tor_path,
+                false,
+            )
+            .expect("tor still starts when defaults are unverified");
+        let args = &process.startup_spec.args;
+        assert!(flag_values(args, "--Bridge").is_empty());
+        assert_eq!(flag_values(args, "--ClientTransportPlugin").len(), 1);
+    }
+
+    #[test]
+    fn test_spawn_without_bridges_registers_no_transports() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let (tx, _rx) = watch::channel(TorStatus::default());
+        let mut adapter = TorAdapter::new(tx);
+        adapter.config.bridges = vec![SNOWFLAKE_BRIDGE.to_string()];
+        let (process, _) = adapter
+            .spawn_inner(
+                temp.path().to_path_buf(),
+                temp.path().to_path_buf(),
+                temp.path().to_path_buf(),
+                temp.path().join("tor"),
+                false,
+            )
+            .expect("spawn args build");
+        let args = &process.startup_spec.args;
+        assert!(flag_values(args, "--ClientTransportPlugin").is_empty());
+        assert!(flag_values(args, "--Bridge").is_empty());
     }
 }
