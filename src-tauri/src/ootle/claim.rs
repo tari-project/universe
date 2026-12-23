@@ -1577,11 +1577,7 @@ mod tests {
             .expect("account");
         // Not before the L2 is past the epoch the burn was mined in.
         assert!(ready(3, 100, &attempts).is_empty());
-        let found =
-            ready_for_auto_claim(&sdk, &proofs_dir, &burns, 4, 100, &attempts).expect("ready");
-        assert_eq!(found.len(), 1);
-        assert_eq!(found[0].0, own_commitment);
-        assert_eq!(found[0].1, own_file);
+        assert_eq!(ready(4, 100, &attempts), [own_commitment.as_str()]);
 
         // An in-flight claim in pending_claims.json prevents a duplicate submission.
         let tx_id = TransactionId::from([5; 32]);
@@ -1621,6 +1617,13 @@ mod tests {
             Some(&AutoClaimAttempt::Failed)
         );
         assert!(ready(4, 110, &attempts).is_empty());
+        // The Claim button's lookup ignores auto-claim state, so the failed burn stays claimable by hand.
+        assert_eq!(
+            find_claimable(&proofs_dir, &own_commitment)
+                .expect("manual")
+                .0,
+            own_file
+        );
         assert_eq!(ready(6, 110, &attempts), [waiting_commitment.as_str()]);
     }
 
