@@ -265,6 +265,54 @@ impl NodeManager {
         Ok(())
     }
 
+    /// Restarts the local node against Tor's current control port and cookie, so its onion service
+    /// re-authenticates after Tor was restarted (tari-project/universe#3555). A plain stop/start
+    /// through the watcher: no unhealthy cleanup runs and the peer_db is kept.
+    pub async fn restart_local_node_for_tor(
+        &self,
+        base_path: PathBuf,
+        config_path: PathBuf,
+        log_path: PathBuf,
+        tor_control_port: Option<u16>,
+        tor_cookie_path: Option<PathBuf>,
+    ) -> Result<(), NodeManagerError> {
+        let shutdown_signal = TasksTrackers::current().node_phase.get_signal().await;
+        let task_tracker = TasksTrackers::current().node_phase.get_task_tracker().await;
+
+        // Check, stop, reconfigure and start under one lock, so a node stopped or switched away
+        // from elsewhere meanwhile is never revived. The guard clears keep_peer_db on drop, so a
+        // cancelled restart (the caller is raced against the phase shutdown) can't leave every
+        // later start skipping the peer_db removal.
+        let node_type = self.get_node_type().await;
+        let mut watcher_guard = KeepPeerDbGuard(self.local_node_watcher.write().await);
+        let Some(watcher) = watcher_guard
+            .0
+            .as_mut()
+            .filter(|w| restarts_on_tor_restart(&node_type, w.is_running(), w.adapter.use_tor))
+        else {
+            info!(target: LOG_TARGET_APP_LOGIC, "Local node is not running over Tor, skipping its restart after a Tor restart");
+            return Ok(());
+        };
+        if let Err(e) = watcher.stop().await {
+            // stop() has already dropped the watcher task, so starting again is still safe.
+            warn!(target: LOG_TARGET_APP_LOGIC, "Stopping the local node for a Tor restart failed: {e}");
+        }
+        watcher
+            .adapter
+            .set_tor_control_port(tor_control_port, tor_cookie_path);
+        watcher.adapter.keep_peer_db = true;
+        Ok(watcher
+            .start(
+                base_path,
+                config_path,
+                log_path,
+                crate::binaries::Binaries::MinotariNode,
+                shutdown_signal,
+                task_tracker,
+            )
+            .await?)
+    }
+
     pub async fn set_node_type(&self, new_node_type: NodeType) {
         let mut node_type = self.node_type.write().await;
         *node_type = new_node_type;
@@ -585,6 +633,30 @@ fn construct_process_watcher<T: NodeAdapter + ProcessAdapter + Send + Sync + 'st
     process_watcher
 }
 
+/// Whether a Tor restart by the Tor watcher should restart the local node. Only a running local
+/// node that talks to Universe's external Tor holds that Tor's control cookie: a remote node does
+/// not, a node that is stopped stays down, a node that fell back to TCP (or runs with use_tor off)
+/// stays on TCP. macOS built-in libtor is excluded by the caller, which only runs off macOS.
+fn restarts_on_tor_restart(
+    node_type: &NodeType,
+    local_running: bool,
+    local_uses_tor: bool,
+) -> bool {
+    node_type.is_local() && local_running && local_uses_tor
+}
+
+struct KeepPeerDbGuard<'a>(
+    tokio::sync::RwLockWriteGuard<'a, Option<ProcessWatcher<LocalNodeAdapter>>>,
+);
+
+impl Drop for KeepPeerDbGuard<'_> {
+    fn drop(&mut self) {
+        if let Some(watcher) = self.0.as_mut() {
+            watcher.adapter.keep_peer_db = false;
+        }
+    }
+}
+
 async fn start_watcher<T>(
     node_watcher: &Arc<RwLock<Option<ProcessWatcher<T>>>>,
     base_path: PathBuf,
@@ -848,5 +920,68 @@ async fn switch_to_local(node_manager: NodeManager, node_type: Arc<RwLock<NodeTy
         {
             error!(target: LOG_TARGET_APP_LOGIC, "Failed to stop remote node watcher: {e}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tari_transaction_components::consensus::ConsensusManager;
+
+    #[test]
+    fn test_restarts_on_tor_restart_only_for_running_local_node_over_external_tor() {
+        // (node type, local node running, local adapter uses Tor, restart)
+        let cases = [
+            (NodeType::Local, true, true, true),
+            (NodeType::LocalAfterRemote, true, true, true),
+            // The background local node already runs over Tor before the switch.
+            (NodeType::RemoteUntilLocal, true, true, true),
+            // use_tor off, or the node fell back to TCP because Tor failed at startup.
+            (NodeType::Local, true, false, false),
+            (NodeType::Remote, true, true, false),
+            (NodeType::Remote, false, false, false),
+            (NodeType::Local, false, true, false),
+        ];
+        for (node_type, running, uses_tor, expected) in cases {
+            assert_eq!(
+                restarts_on_tor_restart(&node_type, running, uses_tor),
+                expected,
+                "{node_type:?} running={running} uses_tor={uses_tor}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn test_restart_local_node_for_tor_when_local_node_not_running_does_not_start_it() {
+        let (base_tx, _base_rx) = watch::channel(BaseNodeStatus::default());
+        let (local_tx, local_rx) = watch::channel(BaseNodeStatus::default());
+        let (remote_tx, remote_rx) = watch::channel(BaseNodeStatus::default());
+        let consensus = ConsensusManager::builder(Network::get_current()).build();
+        let node_manager = NodeManager::new(
+            &mut ProcessStatsCollectorBuilder::new(),
+            LocalNodeAdapter::new(local_tx, consensus.clone()),
+            RemoteNodeAdapter::new(remote_tx, consensus),
+            NodeType::Local,
+            base_tx,
+            local_rx,
+            remote_rx,
+        );
+        let temp = tempfile::tempdir().expect("tempdir");
+
+        node_manager
+            .restart_local_node_for_tor(
+                temp.path().to_path_buf(),
+                temp.path().to_path_buf(),
+                temp.path().to_path_buf(),
+                Some(9051),
+                Some(temp.path().join("control_auth_cookie")),
+            )
+            .await
+            .expect("a node that is not running is left alone");
+
+        let watcher = node_manager.local_node_watcher.read().await;
+        let watcher = watcher.as_ref().expect("local watcher");
+        assert!(!watcher.is_running());
+        assert!(!watcher.adapter.keep_peer_db);
     }
 }

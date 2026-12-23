@@ -75,6 +75,23 @@ describe('TappletSigner.runOne', () => {
             await signer.runOne('sendOneSided', [{ amount: '100', address: 'tari-address' }]);
             expect(invoke).toHaveBeenCalledTimes(1);
         });
+
+        it('refuses sendOneSided while a funded wallet has no PIN or seed backup', async () => {
+            const before = useWalletStore.getState();
+            useWalletStore.setState({
+                account_balance: { total: 5_000_000, available: 5_000_000, locked: 0, unconfirmed: 0 },
+                is_pin_locked: false,
+                is_seed_backed_up: false,
+            });
+            try {
+                await expect(
+                    signer.runOne('sendOneSided', [{ amount: '100', address: 'tari-address' }])
+                ).rejects.toThrow(/^denied$/);
+                expect(invoke).not.toHaveBeenCalledWith('send_one_sided_from_tapplet', expect.anything());
+            } finally {
+                useWalletStore.setState(before, true);
+            }
+        });
     });
 
     describe('methods outside the allowlist', () => {
@@ -284,6 +301,29 @@ describe('TappletSigner.runOne', () => {
                 });
             });
 
+            it('sends public transfers without a pay ref and rejects invalid visibility', async () => {
+                mockCommands({ l2_get_state: l2State(), l2_send_from_tapplet: 'tx_pub' });
+
+                const result = await signer.runOne('sendOotleStealth', [
+                    { amount: '2000000', address: ADDRESS, visibility: 'public' },
+                ]);
+
+                expect(result).toEqual({ transactionId: 'tx_pub' });
+                expect(invoke).toHaveBeenCalledWith('l2_send_from_tapplet', {
+                    account: 'component_abc',
+                    destination: ADDRESS,
+                    amount: '2.000000',
+                    payRef: null,
+                    visibility: 'public',
+                });
+
+                await expect(
+                    signer.runOne('sendOotleStealth', [
+                        { amount: '2000000', address: ADDRESS, payRef: PAY_REF, visibility: 'stealth' },
+                    ])
+                ).rejects.toThrow('Invalid arguments for tapplet signer method: sendOotleStealth');
+            });
+
             it.each([
                 [[]],
                 [[{ amount: '0', address: ADDRESS, payRef: PAY_REF }]],
@@ -292,6 +332,7 @@ describe('TappletSigner.runOne', () => {
                 [[{ amount: 100, address: ADDRESS, payRef: PAY_REF }]],
                 [[{ amount: '100', address: '', payRef: PAY_REF }]],
                 [[{ amount: '100', address: ADDRESS }]],
+                [[{ amount: '100', address: ADDRESS, visibility: 'public', payRef: PAY_REF }]],
                 [[{ amount: '100', address: ADDRESS, payRef: 'bridge-1' }]],
                 [[{ amount: '100', address: ADDRESS, payRef: '0f8fad5b-d9cb-169f-a165-70867728950e' }]],
                 [[{ amount: '100', address: ADDRESS, payRef: `${PAY_REF}${PAY_REF}` }]],

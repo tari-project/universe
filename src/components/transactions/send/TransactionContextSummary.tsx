@@ -4,11 +4,11 @@ import { formatNumber, FormatPreset } from '@app/utils';
 import { StatusList, StatusListEntry } from '../components/StatusList/StatusList';
 import TariPurpleLogo from './SendReview/icons/TariPurpleLogo';
 import { Amount, Currency, OverrideNotice, WhiteBox, WhiteBoxLabel, WhiteBoxValue, Wrapper } from './SendReview/styles';
-import type { SpendKind } from '@app/types/events-payloads.ts';
+import type { L2TransferVisibility, SpendKind } from '@app/types/events-payloads.ts';
 
 interface Props {
     amountMicroMinotari: number;
-    /** Recipient address for a send, L2 claim public key for a burn, Ootle address for an L2 send, burn commitment for an L2 claim. */
+    /** Recipient address for a send, L2 claim public key for a burn, Ootle address for an L2 send, burn commitment for an L2 claim, the account's own Ootle address for an L2 shield or unshield. */
     destination: string;
     paymentId?: string | null;
     /** The destination address replaced the typed message with its own payment id. */
@@ -16,6 +16,8 @@ interface Props {
     feeMicroMinotari?: number | null;
     subtitle?: string;
     kind?: SpendKind;
+    /** For an L2 send: whether the transfer is private (stealth) or public (revealed). */
+    visibility?: L2TransferVisibility | null;
     /** For an abandon: picks the warning shown in place of `subtitle`. */
     abandon?: { accept_unreconcilable?: boolean; is_burn?: boolean };
 }
@@ -33,6 +35,7 @@ export function TransactionContextSummary({
     feeMicroMinotari,
     subtitle,
     kind = 'send',
+    visibility,
     abandon,
 }: Props) {
     const { t } = useTranslation('wallet');
@@ -46,21 +49,28 @@ export function TransactionContextSummary({
               : abandon.is_burn
                 ? t('abandon.burn-note')
                 : t('abandon.note');
-    const isL2 = kind === 'l2_send' || kind === 'l2_claim';
+    const isConversion = kind === 'l2_shield' || kind === 'l2_unshield';
+    const isL2 = kind === 'l2_send' || kind === 'l2_claim' || isConversion;
     const destinationLabel = isBurn
         ? t('burn.claim-public-key')
         : isAbandon
           ? t('send.transaction-id')
           : kind === 'l2_claim'
             ? t('l2.claim.commitment')
-            : isL2
-              ? t('l2.send.address')
-              : t('send.destination-address');
+            : isConversion
+              ? t('l2.convert.own-address')
+              : isL2
+                ? t('l2.send.address')
+                : t('send.destination-address');
 
     const entries: StatusListEntry[] = [
         {
             label: destinationLabel,
             value: destination,
+        },
+        {
+            label: t('l2.send.visibility'),
+            value: kind === 'l2_send' && visibility ? t(`l2.send.visibility-${visibility}`) : null,
         },
         {
             label: t('send.transaction-description'),
@@ -87,7 +97,11 @@ export function TransactionContextSummary({
                           ? t('abandon.review-label')
                           : kind === 'l2_claim'
                             ? t('l2.claim.review-label')
-                            : t('send.review-label')}
+                            : kind === 'l2_shield'
+                              ? t('l2.shield.review-label')
+                              : kind === 'l2_unshield'
+                                ? t('l2.unshield.review-label')
+                                : t('send.review-label')}
                 </WhiteBoxLabel>
                 <WhiteBoxValue>
                     <TariPurpleLogo />

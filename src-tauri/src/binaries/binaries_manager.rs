@@ -331,9 +331,17 @@ impl BinaryManager {
 
         crate::private_directory::restrict_directory(&binary_folder)?;
         let destination_dir = binary_folder.join(&version);
-        // Archives stay outside the final cache location and any Defender exclusion.
+        // Archives stay outside the final cache location until their checksum is verified.
         let staging = crate::private_directory::create_private_dir(&binary_folder)?;
         let staging_dir = staging.path().to_path_buf();
+        // Defender scans on write and quarantines miner archives mid-download or mid-extraction. Exclude the fresh
+        // private staging folder for this download only; the guard removes the exclusion on every exit path.
+        #[cfg(target_os = "windows")]
+        let use_defender_exclusions =
+            Binaries::from_name(&self.binary_name) != Binaries::BridgeTapplet;
+        #[cfg(target_os = "windows")]
+        let _staging_exclusion = use_defender_exclusions
+            .then(|| crate::binaries::windows_defender::TemporaryExclusion::add(&staging_dir));
 
         let download_url = download_info.main_url.clone();
         let fallback_url = download_info.fallback_url.clone();
@@ -383,6 +391,17 @@ impl BinaryManager {
         // Staging and the final directory share a filesystem so publication is a rename.
         if destination_dir.exists() {
             fs::remove_dir_all(&destination_dir)?;
+        }
+        // Exclude the whole version folder before the files land, so companions such as xmrig's WinRing0 driver
+        // survive the move and later scans, not just the exe.
+        #[cfg(target_os = "windows")]
+        if use_defender_exclusions
+            && let Err(error) =
+                crate::binaries::windows_defender::WindowsDefenderExclusions::add_directory_exclusion(
+                    &destination_dir,
+                )
+        {
+            warn!(target: LOG_TARGET_APP_LOGIC, "Failed to exclude {} from Defender: {error}", destination_dir.display());
         }
         fs::rename(&extracted, &destination_dir)?;
 
@@ -469,6 +488,17 @@ async fn extract_verified_archive(
     crate::download_utils::extract(archive, destination)
         .await
         .map_err(|error| {
+            // ERROR_VIRUS_INFECTED / ERROR_VIRUS_DELETED: antivirus blocked or removed a file we were writing.
+            if error.chain().any(|cause| {
+                cause
+                    .downcast_ref::<std::io::Error>()
+                    .is_some_and(|cause| matches!(cause.raw_os_error(), Some(225 | 226)))
+            }) {
+                return BinaryDownloadError::FileAccessDenied(format!(
+                    "Antivirus quarantined a file during extraction: {error}"
+                ))
+                .into();
+            }
             if error.chain().any(|cause| {
                 cause
                     .downcast_ref::<std::io::Error>()

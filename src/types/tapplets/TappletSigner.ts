@@ -1,4 +1,10 @@
-import { BackendBridgeTransaction, setError as setStoreError, useConfigUIStore, useWalletStore } from '@app/store';
+import {
+    BackendBridgeTransaction,
+    enforceMandatoryWalletSecurity,
+    setError as setStoreError,
+    useConfigUIStore,
+    useWalletStore,
+} from '@app/store';
 import { invoke } from '@tauri-apps/api/core';
 import { t } from 'i18next';
 import { addToast } from '@app/components/ToastStack/useToastStore';
@@ -120,8 +126,10 @@ function isSendOotleStealthRequest(value: unknown): value is SendOotleStealthReq
         typeof req.amount === 'string' &&
         MICRO_AMOUNT_RE.test(req.amount) &&
         isNonEmptyString(req.address) &&
-        typeof req.payRef === 'string' &&
-        PAY_REF_RE.test(req.payRef)
+        (req.visibility === undefined || req.visibility === 'private' || req.visibility === 'public') &&
+        (req.visibility === 'public'
+            ? req.payRef === undefined
+            : typeof req.payRef === 'string' && PAY_REF_RE.test(req.payRef))
     );
 }
 
@@ -325,6 +333,7 @@ export class TappletSigner {
     }
 
     public async sendOneSided(req: SendOneSidedRequest): Promise<boolean> {
+        if (enforceMandatoryWalletSecurity()) throw new TappletSignerRejection('denied');
         this.startTappletSend();
         let outcome: SendOutcome = 'none';
         try {
@@ -384,7 +393,8 @@ export class TappletSigner {
                     account: account.component_address,
                     destination: req.address,
                     amount: microToXtr(req.amount),
-                    payRef: req.payRef,
+                    payRef: req.payRef ?? null,
+                    ...(req.visibility !== undefined ? { visibility: req.visibility } : {}),
                 });
                 this.ootleSentIds.add(transactionId);
                 outcome = 'sent';

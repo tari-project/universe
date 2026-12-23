@@ -10,7 +10,7 @@ import { openSettingsTab, toggleAndRestore, setToggleState } from '../helpers/se
  * wallet/node phases — both belong to the manual run.
  */
 test.describe('Settings Sweep', () => {
-  test('wallet tab: addresses, hidden seed words, PIN setup and sync sections', async ({ appPage: page }) => {
+  test('wallet tab: addresses, hidden seed words and secured PIN state', async ({ appPage: page }) => {
     await openSettingsTab(page, 'wallet');
 
     // Tari address matches the pre-seeded wallet.
@@ -31,8 +31,8 @@ test.describe('Settings Sweep', () => {
     await seedDisplay.waitFor({ state: 'visible', timeout: 10_000 });
     expect(await seedDisplay.textContent()).toContain('*');
 
-    // Pre-PIN: the setup-PIN section is present.
-    await expect(page.locator(sel.settings.setupPin)).toBeVisible({ timeout: 10_000 });
+    // The setup section is gone after 01-wallet-integrity creates the PIN.
+    await expect(page.locator(sel.settings.setupPin)).not.toBeVisible({ timeout: 10_000 });
   });
 
   test('mining tab: toggles reflect the seeded config and flip cleanly', async ({ appPage: page }) => {

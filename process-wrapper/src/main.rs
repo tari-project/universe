@@ -46,6 +46,7 @@ use std::thread;
 use std::time::Duration;
 
 const POLL_INTERVAL_MS: u64 = 200;
+// Keep below src-tauri process_utils.rs `WRAPPER_SHUTDOWN_WAIT_SECS`, or the app SIGKILLs us first.
 const GRACEFUL_SHUTDOWN_SECS: u64 = 10;
 
 static SHOULD_TERMINATE: AtomicBool = AtomicBool::new(false);

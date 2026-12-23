@@ -70,6 +70,8 @@ export default function AirdropLogout() {
                             i18nKey="logged-in-as"
                             ns="airdrop"
                             values={{ twitter: userDetails?.user.name }}
+                            tOptions={{ interpolation: { escapeValue: true } }}
+                            shouldUnescape
                             components={{ strong: <strong /> }}
                         />
                     </Typography>

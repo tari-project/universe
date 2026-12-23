@@ -50,7 +50,12 @@ import {
     setInitialSetupFinished,
     updateSetupProgress,
 } from '@app/store/actions/setupStoreActions';
-import { setBackgroundNodeState, setNodeStoreState, setTorEntryGuards } from '@app/store/useNodeStore';
+import {
+    setBackgroundNodeState,
+    setNodeStoreState,
+    setTorEntryGuards,
+    showTorFallbackToast,
+} from '@app/store/useNodeStore';
 import {
     handleExchangeIdChanged,
     handleConfigMcpLoaded,
@@ -116,6 +121,9 @@ const useTauriEventsListener = () => {
                         break;
                     case 'UpdateTorEntryGuards':
                         setTorEntryGuards(event.payload);
+                        break;
+                    case 'TorFallback':
+                        showTorFallbackToast(event.payload);
                         break;
                     case 'InitialSetupFinished':
                         setInitialSetupFinished(true);
@@ -269,6 +277,9 @@ const useTauriEventsListener = () => {
                         break;
                     case 'ClosePinDialog':
                         closePinPrompt(event.payload);
+                        break;
+                    case 'PinCreated':
+                        useSecurityStore.setState({ pinCreatedPromptId: event.payload });
                         break;
                     case 'UpdateGpuDevicesSettings':
                         handleGpuDevicesSettingsUpdated(event.payload);

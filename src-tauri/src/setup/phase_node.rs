@@ -39,11 +39,13 @@ use crate::{
     },
     setup::setup_manager::SetupPhase,
     tasks_tracker::TasksTrackers,
+    tor_manager::wait_for_tor_restart_ready,
     wallet::minotari_wallet::MinotariWalletManager,
 };
 use anyhow::Error;
 use log::{error, info, warn};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::{collections::HashMap, time::Duration};
 use tari_shutdown::ShutdownSignal;
 use tauri::{AppHandle, Manager};
@@ -71,6 +73,9 @@ pub struct NodeSetupPhase {
     #[allow(dead_code)]
     setup_features: SetupFeaturesList,
     timeout_watcher: TimeoutWatcher,
+    /// Tor watcher restart count when the node last read Tor's control port and cookie, so a Tor
+    /// restart while the node is still starting up isn't missed.
+    tor_restarts_at_node_start: AtomicU64,
 }
 
 impl SetupPhaseImpl for NodeSetupPhase {
@@ -94,6 +99,7 @@ impl SetupPhaseImpl for NodeSetupPhase {
             status_sender,
             setup_features,
             timeout_watcher,
+            tor_restarts_at_node_start: AtomicU64::new(0),
         }
     }
 
@@ -129,9 +135,9 @@ impl SetupPhaseImpl for NodeSetupPhase {
         timeout_watcher_sender: Sender<u64>,
     ) -> ProgressStepper {
         ProgressStepperBuilder::new()
-            .add_incremental_step(SetupStep::BinariesTor, true)
+            .add_incremental_step(SetupStep::BinariesTor, false)
             .add_incremental_step(SetupStep::BinariesNode, true)
-            .add_step(SetupStep::StartTor, true)
+            .add_step(SetupStep::StartTor, false)
             .add_incremental_step(SetupStep::MigratingDatabase, true)
             .add_step(SetupStep::StartingNode, true)
             .add_incremental_step(SetupStep::StartingNode, true)
@@ -173,7 +179,7 @@ impl SetupPhaseImpl for NodeSetupPhase {
         let state = self.app_handle.state::<UniverseAppState>();
         let node_type = state.node_manager.get_node_type().await;
         // Tor is not needed for a remote node
-        let use_tor = app_configuration.use_tor && node_type.is_local();
+        let mut use_tor = app_configuration.use_tor && node_type.is_local();
 
         let binary_resolver = BinaryResolver::current();
         let mut progress_stepper = self.progress_stepper.lock().await;
@@ -183,15 +189,18 @@ impl SetupPhaseImpl for NodeSetupPhase {
         // MacOS uses built-in libtor
         let skip_tor_binary = !use_tor || cfg!(target_os = "macos");
 
+        // Tor steps are not required: if Tor can't be downloaded or bootstrapped, the node falls
+        // back to TCP instead of blocking the node, wallet and solo mining (#3553).
+        let tor_binary_result = if skip_tor_binary {
+            Ok(())
+        } else {
+            binary_resolver
+                .initialize_binary(Binaries::Tor, tor_binary_progress_tracker)
+                .await
+        };
+        let mut tor_failure = tor_binary_result.as_ref().err().map(ToString::to_string);
         progress_stepper
-            .complete_step(SetupStep::BinariesTor, || async {
-                if skip_tor_binary {
-                    return Ok(());
-                }
-                binary_resolver
-                    .initialize_binary(Binaries::Tor, tor_binary_progress_tracker)
-                    .await
-            })
+            .complete_step(SetupStep::BinariesTor, || async move { tor_binary_result })
             .await?;
 
         let node_binary_progress_tracker =
@@ -205,22 +214,40 @@ impl SetupPhaseImpl for NodeSetupPhase {
             })
             .await?;
 
+        let start_tor_result = if skip_tor_binary || tor_failure.is_some() {
+            Ok(())
+        } else {
+            state
+                .tor_manager
+                .ensure_started(data_dir.clone(), config_dir.clone(), log_dir.clone())
+                .await
+        };
+        if let Err(e) = &start_tor_result {
+            tor_failure = Some(e.to_string());
+        }
         progress_stepper
-            .complete_step(SetupStep::StartTor, || async {
-                if skip_tor_binary {
-                    return Ok(());
-                }
-                state
-                    .tor_manager
-                    .ensure_started(data_dir.clone(), config_dir.clone(), log_dir.clone())
-                    .await
-            })
+            .complete_step(SetupStep::StartTor, || async move { start_tor_result })
             .await?;
+
+        if use_tor && let Some(reason) = tor_failure {
+            warn!(target: LOG_TARGET_APP_LOGIC, "Tor unavailable, starting the node over TCP: {reason}");
+            use_tor = false;
+            EventsEmitter::emit_tor_fallback(reason).await;
+        }
 
         progress_stepper.complete_step(SetupStep::StartingNode, || async {
             for _i in 0..2 {
-                let tor_control_port = state.tor_manager.get_control_port().await?;
-                let tor_cookie_path = state.tor_manager.get_control_cookie_path().await;
+                let tor_restarts = state.tor_manager.restart_watch().0.borrow().num_restarts;
+                self.tor_restarts_at_node_start.store(tor_restarts, Ordering::SeqCst);
+                // A failed Tor may still report a port and cookie path; never hand them to a TCP node.
+                let (tor_control_port, tor_cookie_path) = if use_tor {
+                    (
+                        state.tor_manager.get_control_port().await?,
+                        state.tor_manager.get_control_cookie_path().await,
+                    )
+                } else {
+                    (None, None)
+                };
                 match
                     state.node_manager.ensure_started(
                         node_data_dir.clone(),
@@ -337,6 +364,24 @@ impl SetupPhaseImpl for NodeSetupPhase {
             if let Ok(tor_guards) = tor_guards {
                 EventsEmitter::emit_tor_entry_guards(tor_guards).await;
             }
+
+            let (data_dir, config_dir, log_dir) = self.get_app_dirs()?;
+            let node_data_dir = app_configuration.custom_data_dir.unwrap_or(data_dir);
+            let app_handle_clone: tauri::AppHandle = self.app_handle.clone();
+            let tor_restarts = self.tor_restarts_at_node_start.load(Ordering::SeqCst);
+            let mut shutdown_signal_clone = shutdown_signal.clone();
+            TasksTrackers::current()
+                .node_phase
+                .get_task_tracker()
+                .await
+                .spawn(async move {
+                    tokio::select! {
+                        _ = restart_node_after_tor_restarts(app_handle_clone, node_data_dir, config_dir, log_dir, tor_restarts) => {},
+                        _ = shutdown_signal_clone.wait() => {
+                            info!(target: LOG_TARGET_APP_LOGIC, "Stopping node restarts on Tor restarts");
+                        }
+                    }
+                });
         }
 
         let mut shutdown_signal_clone = shutdown_signal.clone();
@@ -402,6 +447,51 @@ impl SetupPhaseImpl for NodeSetupPhase {
         }
 
         Ok(())
+    }
+}
+
+/// Tari reads the Tor control cookie once at startup, so after the Tor watcher restarts Tor (new
+/// cookie, possibly new port) the node's onion service silently dies. Restart the node with the
+/// current values once the new Tor is ready (tari-project/universe#3555).
+async fn restart_node_after_tor_restarts(
+    app_handle: tauri::AppHandle,
+    node_data_dir: PathBuf,
+    config_dir: PathBuf,
+    log_dir: PathBuf,
+    mut last_restarts: u64,
+) {
+    let state = app_handle.state::<UniverseAppState>();
+    // Start from the count the node was started against, and leave the current stats unseen, so a
+    // Tor restart that happened while the node was starting is acted on right away.
+    let (mut stats_rx, mut status_rx) = state.tor_manager.restart_watch();
+    stats_rx.mark_changed();
+
+    while wait_for_tor_restart_ready(&mut stats_rx, &mut status_rx, &mut last_restarts)
+        .await
+        .is_ok()
+    {
+        info!(target: LOG_TARGET_APP_LOGIC, "Tor was restarted, restarting the local node to re-register its onion service");
+        let tor_control_port = match state.tor_manager.get_control_port().await {
+            Ok(port) => port,
+            Err(e) => {
+                error!(target: LOG_TARGET_APP_LOGIC, "Could not read the Tor control port, not restarting the node: {e}");
+                continue;
+            }
+        };
+        let tor_cookie_path = state.tor_manager.get_control_cookie_path().await;
+        if let Err(e) = state
+            .node_manager
+            .restart_local_node_for_tor(
+                node_data_dir.clone(),
+                config_dir.clone(),
+                log_dir.clone(),
+                tor_control_port,
+                tor_cookie_path,
+            )
+            .await
+        {
+            error!(target: LOG_TARGET_APP_LOGIC, "Failed to restart the local node after a Tor restart: {e}");
+        }
     }
 }
 

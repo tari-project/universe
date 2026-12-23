@@ -30,17 +30,18 @@
 //! stays locked, and nothing L2 runs, until the user unlocks it with the PIN.
 
 use std::{
+    collections::HashMap,
     future::Future,
     path::{Path, PathBuf},
     str::FromStr,
     sync::{
-        LazyLock,
+        Arc, LazyLock, Mutex as StdMutex, PoisonError,
         atomic::{AtomicBool, Ordering},
     },
 };
 
 use log::{error, info, warn};
-use r2d2_sqlite::rusqlite::{Connection, OpenFlags};
+use rusqlite::{Connection, OpenFlags};
 use tari_common::configuration::Network;
 use tari_common_types::seeds::mnemonic::{Mnemonic, MnemonicLanguage};
 use tari_crypto::tari_utilities::{ByteArray, SafePassword};
@@ -53,7 +54,7 @@ use tari_ootle_wallet_sdk::{
     cipher_seed::CipherSeedRestore,
     crypto::memo::Memo,
     local_key_store::LocalKeyStore,
-    models::{BalanceChangeSource, EpochBirthday, WalletEvent},
+    models::{AccountWithAddress, BalanceChangeSource, EpochBirthday, WalletEvent},
 };
 use tari_ootle_wallet_sdk_services::{
     Shutdown, ShutdownSignal,
@@ -108,6 +109,7 @@ mod state;
 
 pub use claim::{BurnProof, L2Burn, L2ClaimResult};
 pub use network_stats::L2NetworkStats;
+pub use send::{Conversion, L2TransferVisibility};
 pub use state::L2WalletState;
 use state::SeedSource;
 
@@ -142,6 +144,7 @@ static INSTANCE: LazyLock<OotleWalletManager> = LazyLock::new(|| OotleWalletMana
     locked: AtomicBool::new(false),
     found: tokio::sync::Notify::new(),
     lifecycle: Mutex::new(None),
+    auto_claims: StdMutex::new(HashMap::new()),
 });
 
 pub struct OotleWalletManager {
@@ -163,6 +166,8 @@ pub struct OotleWalletManager {
     /// services run on them, and an unlock after that phase stopped (a restart whose new
     /// phase has not found the store yet) is refused.
     lifecycle: Mutex<Option<(TaskTracker, PhaseSignal)>>,
+    /// Per-commitment auto-claim state for the current unlock session.
+    auto_claims: StdMutex<HashMap<String, claim::AutoClaimAttempt>>,
 }
 
 impl OotleWalletManager {
@@ -421,41 +426,88 @@ impl OotleWalletManager {
     }
 
     /// Sends `amount` micro XTR from `account` (a component address) to `destination`,
-    /// with `memo` on the output, once the user enters their PIN, and returns the L2 transaction id. The caller has
-    /// already passed the send gate.
+    /// with `visibility` and `memo` on the output, once the user enters their PIN, and
+    /// returns the L2 transaction id. The caller has already passed the send gate.
     pub async fn send_xtr(
         app_handle: &AppHandle,
         account: &str,
         destination: OotleAddress,
         amount: u64,
+        visibility: L2TransferVisibility,
         memo: Option<Memo>,
         pin_context: PinPromptContext,
     ) -> Result<String, TransactionError> {
         let sdk = started_sdk().await?;
         let transactions = transaction_service().await?;
-        let account = ComponentAddress::from_str(account)
-            .map_err(wallet_error)
-            .and_then(|component| {
-                sdk.accounts_api()
-                    .get_account_by_address(&component)
-                    .map_err(wallet_error)
-            })?;
+        let account = wallet_account(&sdk, account)?;
 
+        let output = send::transfer_output(destination, amount, visibility, memo);
         let approve_fee = async |fee| approve_l2_fee(app_handle, pin_context, fee).await;
-        let id = send::send_xtr(
-            &sdk,
-            &transactions,
-            account,
-            destination,
-            amount,
-            memo,
-            approve_fee,
-        )
-        .await
-        .map_err(|e| TransactionError::WalletError(format!("L2 send failed: {e}")))?;
+        let id = send::send_xtr(&sdk, &transactions, account, output, approve_fee)
+            .await
+            .map_err(|e| TransactionError::WalletError(format!("L2 send failed: {e}")))?;
         info!(target: LOG_TARGET, "L2 send submitted: {id}");
         emit_state(&sdk).await;
         Ok(id.to_string())
+    }
+
+    /// The Ootle address of the wallet's own account `account` (a component address), for
+    /// the PIN prompt of a conversion. Fails for an account this wallet doesn't hold.
+    pub async fn account_address(account: &str) -> Result<String, TransactionError> {
+        let sdk = started_sdk().await?;
+        Ok(wallet_account(&sdk, account)?.address().to_string())
+    }
+
+    /// Shields or unshields `amount` micro XTR of `account`'s own funds once the user enters
+    /// their PIN, and returns the L2 transaction id. The caller has already passed the send
+    /// gate.
+    pub async fn convert_xtr(
+        app_handle: &AppHandle,
+        account: &str,
+        conversion: Conversion,
+        amount: u64,
+        pin_context: PinPromptContext,
+    ) -> Result<String, TransactionError> {
+        let sdk = started_sdk().await?;
+        let transactions = transaction_service().await?;
+        let account = wallet_account(&sdk, account)?;
+
+        let approve_fee = async |fee| approve_l2_fee(app_handle, pin_context, fee).await;
+        let id = send::convert_xtr(
+            &sdk,
+            &transactions,
+            account,
+            conversion,
+            amount,
+            approve_fee,
+        )
+        .await
+        .map_err(|e| {
+            TransactionError::WalletError(format!("L2 {} failed: {e}", conversion.as_str()))
+        })?;
+        info!(target: LOG_TARGET, "L2 {} submitted: {id}", conversion.as_str());
+        emit_state(&sdk).await;
+        Ok(id.to_string())
+    }
+
+    /// The most of `account`'s funds a `conversion` can move once it pays its own fee, in
+    /// micro XTR. The caller holds the send gate permit, so no spend builds alongside the
+    /// dry run.
+    pub async fn max_conversion(
+        account: &str,
+        conversion: Conversion,
+    ) -> Result<u64, TransactionError> {
+        let sdk = started_sdk().await?;
+        let transactions = transaction_service().await?;
+        let account = wallet_account(&sdk, account)?;
+        send::max_conversion(&sdk, &transactions, account, conversion)
+            .await
+            .map_err(|e| {
+                TransactionError::WalletError(format!(
+                    "Couldn't work out the most you can {}: {e}",
+                    conversion.as_str()
+                ))
+            })
     }
 
     /// Points the open wallet at `indexers`. The active indexer stays active if it is
@@ -936,16 +988,99 @@ async fn listed_burns() -> Result<Vec<L2Burn>, TransactionError> {
 
 /// A new burn or proof file is an L1 side change, so no wallet event reports it. Sends
 /// the L2 state when the burn list changed since `last`, which makes the panel refetch
-/// its burns.
-async fn emit_state_on_new_burns(sdk: &OotleSdk, last: &mut Option<Vec<L2Burn>>) {
-    match listed_burns().await {
-        Ok(burns) => {
-            if last.as_ref() != Some(&burns) {
-                *last = Some(burns);
-                emit_state(sdk).await;
-            }
+/// its burns, and automatically submits claims for burns the L2 can take.
+async fn poll_burns(
+    sdk: &OotleSdk,
+    transactions: &TransactionServiceHandle,
+    last: &mut Option<Vec<L2Burn>>,
+    stats: Option<&L2NetworkStats>,
+) {
+    let mut burns = match listed_burns().await {
+        Ok(burns) => burns,
+        Err(e) => {
+            warn!(target: LOG_TARGET, "Could not list burns to L2: {e}");
+            return;
         }
-        Err(e) => warn!(target: LOG_TARGET, "Could not list burns to L2: {e}"),
+    };
+    if last.as_ref() != Some(&burns) {
+        *last = Some(burns.clone());
+        emit_state(sdk).await;
+    }
+    let Some(stats) = stats else {
+        return;
+    };
+    if let Err(e) = claim::mark_foreign(sdk, &mut burns) {
+        warn!(target: LOG_TARGET, "Could not check burn claim keys: {e}");
+        return;
+    }
+    auto_claim_burns(sdk, transactions, &burns, stats.epoch, stats.block_height).await;
+}
+
+/// Automatically claims burns that belong to one of this wallet's L2 accounts once the L2
+/// is past their epoch, skipping the PIN prompt: the fee comes out of the user's own burn.
+/// A claim that errors is retried on the next block, a few times unless the L2 just can't
+/// take it yet; a burn that keeps failing stays for the manual Claim button.
+async fn auto_claim_burns(
+    sdk: &OotleSdk,
+    transactions: &TransactionServiceHandle,
+    burns: &[L2Burn],
+    epoch: u64,
+    block_height: u64,
+) {
+    let proof_dir = match burn_proofs_dir() {
+        Ok(dir) => dir,
+        Err(e) => {
+            warn!(target: LOG_TARGET, "Could not resolve burn proofs dir: {e}");
+            return;
+        }
+    };
+    let ready = {
+        let attempts = INSTANCE
+            .auto_claims
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        claim::ready_for_auto_claim(sdk, &proof_dir, burns, epoch, block_height, &attempts)
+    };
+    let ready = match ready {
+        Ok(ready) => ready,
+        Err(e) => {
+            warn!(target: LOG_TARGET, "Could not check burns for auto-claim: {e}");
+            return;
+        }
+    };
+    for (commitment, file_name, proof) in ready {
+        let Ok(permit) = crate::wallet::send_gate::try_exclusive_permit() else {
+            break;
+        };
+        let result = claim::claim_burn(sdk, transactions, proof, file_name, async |_| Ok(())).await;
+        drop(permit);
+        let state = {
+            let mut attempts = INSTANCE
+                .auto_claims
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            let state = match &result {
+                Ok(id) => {
+                    info!(target: LOG_TARGET, "L2 auto-claim submitted: {id}");
+                    claim::AutoClaimAttempt::RetryAfterBlock {
+                        height: block_height,
+                        errors: 0,
+                    }
+                }
+                Err(e) => {
+                    let previous = attempts.get(&commitment).copied();
+                    let not_yet = claim::is_not_yet_claimable_error(e);
+                    let state = claim::after_auto_claim_error(previous, block_height, not_yet);
+                    warn!(target: LOG_TARGET, "L2 auto-claim failed, {state:?}: {e}");
+                    state
+                }
+            };
+            attempts.insert(commitment, state);
+            state
+        };
+        if result.is_ok() || state == claim::AutoClaimAttempt::Failed {
+            emit_state(sdk).await;
+        }
     }
 }
 
@@ -1059,6 +1194,14 @@ fn wallet_error(e: impl std::fmt::Display) -> TransactionError {
     TransactionError::WalletError(e.to_string())
 }
 
+/// The wallet's own account at `account` (a component address).
+fn wallet_account(sdk: &OotleSdk, account: &str) -> Result<AccountWithAddress, TransactionError> {
+    let component = ComponentAddress::from_str(account).map_err(wallet_error)?;
+    sdk.accounts_api()
+        .get_account_by_address(&component)
+        .map_err(wallet_error)
+}
+
 fn ootle_network(network: Network) -> OotleNetwork {
     match network {
         Network::MainNet => OotleNetwork::MainNet,
@@ -1115,15 +1258,21 @@ fn upsert_genesis_resources(sdk: &OotleSdk) -> Result<(), anyhow::Error> {
     Ok(())
 }
 
-/// Spawns the wallet services the way tari_walletd does, minus the template monitor,
-/// automatic burn claiming and the wasm optimizer. They run on the tracker of the wallet
-/// phase that found the store so they stop with the L1 wallet.
+/// Spawns the wallet services the way tari_walletd does, minus the template monitor
+/// and the wasm optimizer. They run on the tracker of the wallet phase that found the
+/// store so they stop with the L1 wallet.
 async fn start_services(
     sdk: &OotleSdk,
     needs_recovery: bool,
     tracker: TaskTracker,
     mut phase_signal: PhaseSignal,
 ) -> Result<(), anyhow::Error> {
+    INSTANCE
+        .auto_claims
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clear();
+
     // The SDK services take the crates.io tari shutdown signal, so relay the phase's one to it.
     let shutdown = Shutdown::new();
     let signal = shutdown.to_signal();
@@ -1132,15 +1281,16 @@ async fn start_services(
         shutdown.trigger();
     });
 
-    let network = Network::get_current_or_user_setting_or_default();
-    let poll = network_stats::poll(sdk.clone(), network);
-    spawn_service(&tracker, &signal, "network poller", poll);
-
     let notify = INSTANCE.notify.clone();
     let state_events_rx = notify.subscribe();
     let (transactions, handle) =
         TransactionService::new(notify.clone(), sdk.clone(), signal.clone());
-    *INSTANCE.transactions.lock().await = Some(handle);
+    *INSTANCE.transactions.lock().await = Some(handle.clone());
+
+    let network = Network::get_current_or_user_setting_or_default();
+    let poll_wake = Arc::new(tokio::sync::Notify::new());
+    let poll = network_stats::poll(sdk.clone(), handle, network, poll_wake.clone());
+    spawn_service(&tracker, &signal, "network poller", poll);
 
     let (scanner, scanner_handle) =
         StealthUtxoScannerWorker::new(sdk.clone(), notify.clone()).spawn();
@@ -1182,6 +1332,7 @@ async fn start_services(
         spawn_service(&tracker, &signal, "account recovery", async move {
             scanner.scan().await;
             emit_state(&sdk).await;
+            poll_wake.notify_one();
             Ok(())
         });
     }
@@ -1267,9 +1418,20 @@ fn record_stealth_balance_event(sdk: &OotleSdk, event: &WalletEvent) -> Result<(
     Ok(())
 }
 
-/// Tells the frontend how tracked claims and sends ended.
+/// Tells the frontend how tracked claims and sends ended. A claim rejected only because
+/// the L2 hasn't seen the burn yet is retried on the next block rather than surfacing an error.
 async fn emit_results(results: impl IntoIterator<Item = L2ClaimResult>) {
     for result in results {
+        claim::record_claim_result(
+            &mut INSTANCE
+                .auto_claims
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+            &result,
+        );
+        if result.not_yet_claimable {
+            continue;
+        }
         EventsEmitter::emit_l2_claim_result(result).await;
     }
 }

@@ -56,7 +56,7 @@ backend and `02-mining-flow` asserts the app reaches a ready miner.
 | Rewards widget: open, totals, hide | automated | `07-wallet-basics` |
 | Rewards hover: Flex & Invite / playback animation | manual | hover-only framer-motion controls are unreliable headless; playback is visual |
 
-## §4 Send & Receive (no PIN)
+## §4 Send & Receive (secured wallet)
 
 | QA item | Status | Where |
 |---|---|---|
@@ -65,12 +65,11 @@ backend and `02-mining-flow` asserts the app reaches a ready miner.
 | Receive: modal, QR, Base58⇄emoji toggle, copy address | automated | `08-receive-and-sync` |
 | Receive funds via QR scan from another device | manual | needs a second device; self-send in `04` proves receipt |
 
-## §5 Security PIN — automated, runs LAST
+## §5 Security PIN — automated
 
-`95-security-pin.spec.ts`. The PIN is irreversible per profile, and the
-whole profile is wiped at the start of every run — so the suite mirrors the
-handbook's hard ordering rule: **all no-PIN specs run first, the PIN spec
-runs last** (file naming keeps it last; `workers: 1`, no shuffle).
+`01-wallet-integrity.spec.ts` creates the PIN before mining rewards arrive.
+The test seed is backed up in the fixture, so the funded wallet stays secured.
+`95-security-pin.spec.ts` tests the PIN gates after the other app flows.
 
 | QA item | Status |
 |---|---|
@@ -82,7 +81,7 @@ runs last** (file naming keeps it last; `workers: 1`, no shuffle).
 ## §5b PIN recovery — automated, runs right after the PIN spec
 
 `96-pin-recovery.spec.ts`, the guards from #3361. It runs between
-`95-security-pin` (which sets the PIN) and `98-wallet-import`, and hands the
+`95-security-pin` and `98-wallet-import`, and hands the
 PIN back as `TEST_PIN` so the specs after it are unaffected.
 
 The fixture profile owns a **generated** Monero wallet: `global-setup`
