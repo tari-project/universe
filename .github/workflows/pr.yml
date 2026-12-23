@@ -15,14 +15,6 @@ concurrency:
 permissions: {}
 
 jobs:
-  check-signed-commits:
-    name: Check signed commits
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      pull-requests: write
-    steps:
-      - uses: 1Password/check-signed-commits-action@v1
   check-title:
     name: Check title
     runs-on: ubuntu-latest

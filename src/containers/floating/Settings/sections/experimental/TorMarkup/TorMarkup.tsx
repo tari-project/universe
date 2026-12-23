@@ -95,6 +95,7 @@ export const TorMarkup = () => {
                     },
                 });
                 setDefaultTorConfig(updatedConfig);
+                setEditedConfig((current) => (current === editedConfig ? updatedConfig : current));
             } catch (error) {
                 console.error('Update Tor config error:', error);
             }

@@ -15,6 +15,14 @@ import SettingsNavigation from '../../components/Navigation.tsx';
 import { L2Settings } from './L2Settings';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
+// Like the setup stub, but shows the interpolated reason so error text can be asserted.
+vi.mock('react-i18next', () => ({
+    useTranslation: () => ({
+        t: (key: string, options?: { reason?: string }) => (options?.reason ? `${key}: ${options.reason}` : key),
+        i18n: { language: 'en', changeLanguage: vi.fn() },
+    }),
+    initReactI18next: { type: '3rdParty', init: vi.fn() },
+}));
 vi.mock('@tauri-apps/plugin-shell', () => ({ open: vi.fn() }));
 vi.mock('@tauri-apps/api/window', () => ({
     getCurrentWindow: vi.fn(() => ({ onCloseRequested: vi.fn(), listen: vi.fn() })),
@@ -218,6 +226,26 @@ describe('L2Settings', () => {
         fireEvent.blur(field);
 
         expect(await screen.findByTestId('l2-settings-indexer-error')).toBeInTheDocument();
+        expect(useConfigCoreStore.getState().ootle_indexer_urls).toEqual([ESME_A]);
+    });
+
+    it('shows a duplicate indexer error and keeps the typed URL in the add row', async () => {
+        useWalletStore.setState({ is_pin_locked: true });
+        useConfigCoreStore.setState({ ootle_indexer_urls: [ESME_A] });
+        vi.mocked(invoke).mockImplementation((async (cmd: string) => {
+            if (cmd === 'l2_get_state') return enabledState;
+            if (cmd === 'set_ootle_indexer_urls') throw `${ESME_A} is already in the list`;
+        }) as typeof invoke);
+        render(<L2Settings />);
+
+        const field = await screen.findByTestId('l2-settings-indexer-new');
+        const typed = ESME_A.slice(0, -1);
+        fireEvent.change(field, { target: { value: typed } });
+        fireEvent.blur(field);
+
+        expect(await screen.findByTestId('l2-settings-indexer-error')).toHaveTextContent('already in the list');
+        expect(screen.getByTestId('l2-settings-indexer-new')).toHaveValue(typed);
+        expect(invoke).toHaveBeenCalledWith('set_ootle_indexer_urls', { urls: [ESME_A, typed] });
         expect(useConfigCoreStore.getState().ootle_indexer_urls).toEqual([ESME_A]);
     });
 

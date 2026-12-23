@@ -193,4 +193,20 @@ describe('Tapplet message handling', () => {
             expect(postMessage).not.toHaveBeenCalled();
         });
     });
+
+    describe('iframe sandbox', () => {
+        it('allows scripts and the tapplet origin so the message checks keep working', () => {
+            const { iframe } = renderTapplet();
+            const tokens = (iframe.getAttribute('sandbox') ?? '').split(' ');
+
+            expect(tokens).toContain('allow-scripts');
+            expect(tokens).toContain('allow-same-origin');
+        });
+
+        it('does not let the tapplet navigate the top window', () => {
+            const { iframe } = renderTapplet();
+
+            expect(iframe.getAttribute('sandbox') ?? '').not.toContain('allow-top-navigation');
+        });
+    });
 });
