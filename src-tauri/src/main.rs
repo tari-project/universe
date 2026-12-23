@@ -148,6 +148,55 @@ mod wallet;
 mod websocket_events_manager;
 mod websocket_manager;
 
+// Tauri gives each build's isolation iframe a unique protocol. The app CSP
+// must allow that exact frame or native invokes never return.
+fn allow_isolation_frame<R: tauri::Runtime>(context: &mut tauri::Context<R>) {
+    let tauri::Pattern::Isolation { schema, .. } = context.pattern() else {
+        return;
+    };
+    let schema = schema.clone();
+    if let Some(tauri::utils::config::Csp::DirectiveMap(directives)) =
+        context.config_mut().app.security.csp.as_mut()
+    {
+        let frame_sources = directives.entry("frame-src".to_string()).or_default();
+        if cfg!(any(target_os = "windows", target_os = "android")) {
+            frame_sources.push(format!("http://{schema}.localhost"));
+            frame_sources.push(format!("https://{schema}.localhost"));
+        } else {
+            frame_sources.push(format!("{schema}:"));
+        }
+    }
+}
+
+#[cfg(test)]
+mod isolation_frame_tests {
+    use super::allow_isolation_frame;
+    use tauri::utils::config::Csp;
+
+    #[test]
+    fn csp_allows_its_generated_isolation_frame_without_broadening_other_frames() {
+        let mut context: tauri::Context<tauri::Wry> = tauri::generate_context!();
+        let tauri::Pattern::Isolation { schema, .. } = context.pattern() else {
+            panic!("the app must use Tauri's isolation pattern");
+        };
+        let schema = schema.clone();
+
+        allow_isolation_frame(&mut context);
+        let Some(Csp::DirectiveMap(directives)) = &context.config().app.security.csp else {
+            panic!("the app must define a CSP directive map");
+        };
+        let frame_sources = directives.get("frame-src").expect("frame-src must be set");
+        assert!(frame_sources.contains("https://tari.com"));
+        assert!(!frame_sources.contains("*"));
+        if cfg!(any(target_os = "windows", target_os = "android")) {
+            assert!(frame_sources.contains(&format!("http://{schema}.localhost")));
+            assert!(frame_sources.contains(&format!("https://{schema}.localhost")));
+        } else {
+            assert!(frame_sources.contains(&format!("{schema}:")));
+        }
+    }
+}
+
 pub static LOG_TARGET_DEFAULT: &str = "tari::universe"; // General logs
 pub static LOG_TARGET_STATUSES: &str = "tari::universe::statuses"; // Status updates, like hashrate, wallet sync, healthchecks
 pub static LOG_TARGET_APP_LOGIC: &str = "tari::universe::app_logic"; // App logic logs, like setup, Binary downloads, etc.
@@ -424,6 +473,8 @@ fn main() {
         .plugin(navigation_guard::init());
     #[cfg(feature = "test-mode")]
     let builder = builder.plugin(tauri_remote_ui::init());
+    let mut context = tauri::generate_context!();
+    allow_isolation_frame(&mut context);
     let app = builder
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
@@ -610,7 +661,7 @@ fn main() {
             mcp::commands::set_mcp_transactions_enabled,
             mcp::commands::mcp_transaction_dialog_response,
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .inspect_err(|e| {
             error!(
                 target: LOG_TARGET_APP_LOGIC,
