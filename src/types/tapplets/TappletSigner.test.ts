@@ -75,6 +75,23 @@ describe('TappletSigner.runOne', () => {
             await signer.runOne('sendOneSided', [{ amount: '100', address: 'tari-address' }]);
             expect(invoke).toHaveBeenCalledTimes(1);
         });
+
+        it('refuses sendOneSided while a funded wallet has no PIN or seed backup', async () => {
+            const before = useWalletStore.getState();
+            useWalletStore.setState({
+                account_balance: { total: 5_000_000, available: 5_000_000, locked: 0, unconfirmed: 0 },
+                is_pin_locked: false,
+                is_seed_backed_up: false,
+            });
+            try {
+                await expect(
+                    signer.runOne('sendOneSided', [{ amount: '100', address: 'tari-address' }])
+                ).rejects.toThrow(/^denied$/);
+                expect(invoke).not.toHaveBeenCalledWith('send_one_sided_from_tapplet', expect.anything());
+            } finally {
+                useWalletStore.setState(before, true);
+            }
+        });
     });
 
     describe('methods outside the allowlist', () => {
