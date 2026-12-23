@@ -88,6 +88,7 @@ pub enum EventType {
     SeedBackedUp,
     SetupProgressUpdate,
     UpdateTorEntryGuards,
+    TorFallback,
     UpdateAppModuleStatus,
     UpdateSelectedMiner,
     AvailableMiners,
