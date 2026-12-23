@@ -41,16 +41,22 @@ export function hasWalletFunds(balance?: AccountBalance): boolean {
     return balance.total > 0 || balance.available > 0 || balance.locked > 0 || balance.unconfirmed > 0;
 }
 
-export function isWalletSecured(pinLocked: boolean, seedBackedUp: boolean, isExchangeMiner: boolean): boolean {
-    return isExchangeMiner ? pinLocked : seedBackedUp && pinLocked;
+export function isWalletSecured(
+    pinLocked: boolean | undefined,
+    seedBackedUp: boolean,
+    isExchangeMiner: boolean
+): boolean {
+    return pinLocked === true && (isExchangeMiner || seedBackedUp);
 }
 
 export function isWalletSecurityMandatory(
     balance: AccountBalance | undefined,
-    pinLocked: boolean,
+    pinLocked: boolean | undefined,
     seedBackedUp: boolean,
     isExchangeMiner: boolean
 ): boolean {
+    // Unknown PIN state (#3518): wait for the backend to report it rather than prompt for a PIN that may exist.
+    if (pinLocked === undefined) return false;
     return hasWalletFunds(balance) && !isWalletSecured(pinLocked, seedBackedUp, isExchangeMiner);
 }
 

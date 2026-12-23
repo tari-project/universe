@@ -1,7 +1,6 @@
 import {
     BackendBridgeTransaction,
     enforceMandatoryWalletSecurity,
-    getIsWalletSecurityMandatory,
     setError as setStoreError,
     useConfigUIStore,
     useWalletStore,

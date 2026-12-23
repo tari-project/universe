@@ -5,14 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { invoke } from '@tauri-apps/api/core';
 import { emit } from '@tauri-apps/api/event';
 import { fireEvent, render, screen, waitFor } from '@app/test/test-utils';
-import {
-    initialState as initialWalletState,
-    setWalletBalance,
-    useMiningMetricsStore,
-    useMiningStore,
-    useSecurityStore,
-    useWalletStore,
-} from '@app/store';
+import { setWalletBalance, useMiningMetricsStore, useMiningStore, useSecurityStore, useWalletStore } from '@app/store';
 import { handlePinLocked, handleSeedBackedUp } from '@app/store/actions/walletStoreActions';
 import { handleAppModulesUpdate } from '@app/store/actions/setupStoreActions';
 import { useExchangeStore } from '@app/store/useExchangeStore';
@@ -49,7 +42,8 @@ describe('Mandatory PIN and seed backup once the wallet has funds (#3509)', () =
     beforeEach(() => {
         vi.mocked(invoke).mockReset().mockResolvedValue(undefined);
         vi.mocked(emit).mockReset().mockResolvedValue(undefined);
-        useWalletStore.setState({ ...initialWalletState }, true);
+        // The backend has reported no PIN; unknown PIN state is covered separately.
+        useWalletStore.setState({ ...useWalletStore.getInitialState(), is_pin_locked: false }, true);
         useExchangeStore.setState({
             showExchangeAddressModal: null,
             showUniversalModal: null,
@@ -86,6 +80,13 @@ describe('Mandatory PIN and seed backup once the wallet has funds (#3509)', () =
 
         await waitFor(() => expect(useSecurityStore.getState().modal).toBeNull());
         expect(invoke).toHaveBeenCalledWith('set_security_warning_dismissed');
+    });
+
+    it('does not prompt while the PIN state is still unknown (#3518)', async () => {
+        useWalletStore.setState({ is_pin_locked: undefined });
+        await setWalletBalance(FUNDED_BALANCE);
+        expect(useSecurityStore.getState().modal).toBeNull();
+        expect(invoke).not.toHaveBeenCalledWith('create_pin');
     });
 
     it('triggers the intro security modal on the first non-zero balance for a standard wallet', async () => {
