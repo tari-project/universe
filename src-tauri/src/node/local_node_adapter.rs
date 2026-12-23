@@ -85,6 +85,8 @@ pub(crate) struct LocalNodeAdapter {
     pub(crate) ab_test_group: ABTestSelector,
     pub(crate) http_api_port: u16,
     consensus_manager: ConsensusManager,
+    /// Skip the per-start peer_db removal. Set only while restarting the node after a Tor restart.
+    pub(crate) keep_peer_db: bool,
 }
 
 impl LocalNodeAdapter {
@@ -111,6 +113,7 @@ impl LocalNodeAdapter {
             ab_test_group: ABTestSelector::GroupA,
             http_api_port,
             consensus_manager,
+            keep_peer_db: false,
         }
     }
 
@@ -238,9 +241,10 @@ impl ProcessAdapter for LocalNodeAdapter {
         }
         migration_info.save(&migration_file)?;
 
-        // Remove peerdb on every restart as requested by Protocol team
+        // Remove peerdb on every restart as requested by Protocol team (except the restart after
+        // a Tor restart, which must keep the node state)
         let peer_db_dir = network_dir.join("peer_db");
-        if peer_db_dir.exists() {
+        if !self.keep_peer_db && peer_db_dir.exists() {
             info!(target: LOG_TARGET_APP_LOGIC, "Removing peer db at {peer_db_dir:?}");
             let _unused = fs::remove_dir_all(peer_db_dir).inspect_err(|e| {
                 warn!(target: LOG_TARGET_APP_LOGIC, "Failed to remove peer db: {e:?}");
@@ -446,6 +450,59 @@ impl ProcessAdapter for LocalNodeAdapter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn spawn_spec_in(adapter: &LocalNodeAdapter, dir: &Path) {
+        adapter
+            .spawn_inner(
+                dir.to_path_buf(),
+                dir.to_path_buf(),
+                dir.to_path_buf(),
+                dir.join("node-binary"),
+                false,
+            )
+            .expect("spawn spec");
+    }
+
+    fn network_dir(dir: &Path) -> PathBuf {
+        dir.join("node")
+            .join(Network::get_current().to_string().to_lowercase())
+    }
+
+    #[test]
+    fn test_spawn_keep_peer_db_leaves_node_state_untouched() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let (tx, _rx) = watch::channel(BaseNodeStatus::default());
+        let consensus = ConsensusManager::builder(Network::get_current()).build();
+        let mut adapter = LocalNodeAdapter::new(tx, consensus);
+        // First start runs migrations, so later starts only face the per-start cleanup.
+        spawn_spec_in(&adapter, temp.path());
+        let network_dir = network_dir(temp.path());
+        for dir in ["peer_db", "libtor", "config"] {
+            fs::create_dir_all(network_dir.join(dir)).expect("create node dir");
+        }
+
+        adapter.keep_peer_db = true;
+        spawn_spec_in(&adapter, temp.path());
+
+        for dir in ["peer_db", "libtor", "config"] {
+            assert!(network_dir.join(dir).is_dir(), "{dir} must be kept");
+        }
+    }
+
+    #[test]
+    fn test_spawn_default_removes_peer_db() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let (tx, _rx) = watch::channel(BaseNodeStatus::default());
+        let consensus = ConsensusManager::builder(Network::get_current()).build();
+        let adapter = LocalNodeAdapter::new(tx, consensus);
+        spawn_spec_in(&adapter, temp.path());
+        let network_dir = network_dir(temp.path());
+        fs::create_dir_all(network_dir.join("peer_db")).expect("create peer_db");
+
+        spawn_spec_in(&adapter, temp.path());
+
+        assert!(!network_dir.join("peer_db").exists());
+    }
 
     #[test]
     fn test_local_node_tor_control_args_use_cookie_except_on_macos() {
