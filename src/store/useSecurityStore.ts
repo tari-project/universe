@@ -86,18 +86,27 @@ export function useIsWalletSecurityMandatory(isExchangeMinerOverride?: boolean):
     return isWalletSecurityMandatory(balance, pinLocked, seedBackedUp, isExchangeMiner);
 }
 
-export function openCreatePinFlow(): void {
-    useSecurityStore.setState({ modal: 'create_pin' });
-    invoke('create_pin').catch((error) => {
+// The backend opens the create-PIN dialog with a prompt id (#3731), so the client never opens it
+// itself. One request at a time: each create_pin call queues a backend prompt.
+let createPinInFlight = false;
+
+export async function openCreatePinFlow(): Promise<void> {
+    if (createPinInFlight) return;
+    createPinInFlight = true;
+    try {
+        await invoke('create_pin');
+    } catch (error) {
         console.error('Failed to create PIN:', error);
-    });
+    } finally {
+        createPinInFlight = false;
+    }
 }
 
 export function openWalletSecurityFlow(isExchangeMinerOverride?: boolean): void {
     const isExchangeMiner =
         isExchangeMinerOverride ?? useExchangeStore.getState().currentExchangeMinerId !== 'universal';
     if (isExchangeMiner) {
-        openCreatePinFlow();
+        void openCreatePinFlow();
     } else {
         useSecurityStore.setState({ modal: 'intro' });
     }
@@ -115,6 +124,7 @@ export function enforceMandatoryWalletSecurity(isExchangeMinerOverride?: boolean
     }
     const currentModal = useSecurityStore.getState().modal;
     if (
+        createPinInFlight ||
         currentModal === 'verify_seedphrase' ||
         currentModal === 'create_pin' ||
         currentModal === 'enter_pin' ||

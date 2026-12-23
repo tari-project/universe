@@ -15,7 +15,7 @@ import { AnimatePresence } from 'motion/react';
 import PillCloseIcon from '@app/assets/icons/PillCloseIcon.tsx';
 import { Button } from '@app/components/elements/buttons/Button.tsx';
 import { invoke } from '@tauri-apps/api/core';
-import { useSecurityStore, useWalletStore } from '@app/store';
+import { openCreatePinFlow, useSecurityStore, useWalletStore } from '@app/store';
 
 interface VerifySeedPhraseProps {
     words: string[];
@@ -71,8 +71,7 @@ export function VerifySeedPhrase({ words }: VerifySeedPhraseProps) {
         // Only a wallet known to have no PIN gets one created here. While the state is
         // unknown, calling create_pin can fail with "A PIN is already set" (#3518).
         if (isPinLocked === false) {
-            setModal('create_pin');
-            await invoke('create_pin');
+            await openCreatePinFlow();
         }
     };
 

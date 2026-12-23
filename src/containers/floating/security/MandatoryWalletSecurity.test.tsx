@@ -54,6 +54,7 @@ describe('Mandatory PIN and seed backup once the wallet has funds (#3509)', () =
             pinResolver: null,
             pinContext: null,
             pinPromptId: null,
+            pinCreatedPromptId: null,
         });
         useSetupStore.setState((s) => ({
             ...s,
@@ -118,11 +119,23 @@ describe('Mandatory PIN and seed backup once the wallet has funds (#3509)', () =
 
     it('opens create_pin directly for exchange miners and treats pinLocked alone as secured', async () => {
         useExchangeStore.setState({ currentExchangeMinerId: 'binance' });
+        // Hold create_pin open, as the backend does while its dialog waits for an answer.
+        let answerPrompt: () => void = () => undefined;
+        vi.mocked(invoke).mockImplementation(((cmd: string) =>
+            cmd === 'create_pin'
+                ? new Promise<void>((resolve) => (answerPrompt = resolve))
+                : Promise.resolve()) as typeof invoke);
 
         await setWalletBalance(FUNDED_BALANCE);
 
-        expect(useSecurityStore.getState().modal).toBe('create_pin');
+        // The backend opens the dialog with a prompt id (#3731); the client only asks for it.
         expect(invoke).toHaveBeenCalledWith('create_pin');
+        expect(invoke).toHaveBeenCalledTimes(1);
+        // While that request is pending, further balance updates don't queue another prompt.
+        await setWalletBalance({ ...FUNDED_BALANCE, total: 6_000_000, available: 6_000_000 });
+        expect(invoke).toHaveBeenCalledTimes(1);
+        answerPrompt();
+        await new Promise((resolve) => setTimeout(resolve, 0));
 
         // Exchange miners only require PIN (isExchangeMiner ? pinLocked : seedBackedUp && pinLocked)
         useSecurityStore.setState({ modal: null });
@@ -184,8 +197,9 @@ describe('Mandatory PIN and seed backup once the wallet has funds (#3509)', () =
         // Completing seed phrase backup transitions directly to CreatePinDialog
         await waitFor(() => expect(invoke).toHaveBeenCalledWith('set_seed_backed_up'));
         await waitFor(() => expect(useWalletStore.getState().is_seed_backed_up).toBe(true));
-        await waitFor(() => expect(useSecurityStore.getState().modal).toBe('create_pin'));
-        expect(invoke).toHaveBeenCalledWith('create_pin');
+        await waitFor(() => expect(invoke).toHaveBeenCalledWith('create_pin'));
+        // The backend answers create_pin by opening the dialog with its prompt id.
+        useSecurityStore.setState({ modal: 'create_pin', pinPromptId: 99 });
 
         // 2. CreatePinDialog hides Skip on step 1 and cannot be dismissed with Escape
         expect(await screen.findByTestId('pin-create-submit')).toBeInTheDocument();
@@ -194,7 +208,6 @@ describe('Mandatory PIN and seed backup once the wallet has funds (#3509)', () =
         expect(useSecurityStore.getState().modal).toBe('create_pin');
 
         // Enter 6-digit PIN on step 1
-        useSecurityStore.setState({ pinPromptId: 99 });
         const step1Inputs = screen.getByTestId('pin-input').querySelectorAll('input');
         step1Inputs.forEach((input, idx) => {
             fireEvent.change(input, { target: { value: `${idx + 1}` } });
@@ -210,8 +223,11 @@ describe('Mandatory PIN and seed backup once the wallet has funds (#3509)', () =
         fireEvent.click(screen.getByTestId('pin-create-submit'));
 
         await waitFor(() => expect(emit).toHaveBeenCalledWith('pin-dialog-response', { id: 99, pin: '123456' }));
-        // Answering the prompt alone doesn't mark the PIN set; the backend's PinLocked event does.
+        // Answering the prompt alone doesn't mark the PIN set or finish the flow; the backend's
+        // PinCreated and PinLocked events do.
         expect(useWalletStore.getState().is_pin_locked).toBe(false);
+        expect(screen.queryByText('complete.continue')).not.toBeInTheDocument();
+        useSecurityStore.setState({ pinCreatedPromptId: 99 });
         handlePinLocked(true);
 
         // Complete screen can now be closed via Continue

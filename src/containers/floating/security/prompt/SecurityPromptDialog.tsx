@@ -49,7 +49,7 @@ export default function SecurityPromptDialog() {
         } else if (pinLocked === false) {
             // Only when the wallet is known to have no PIN — while the state is
             // unknown, create_pin can fail with "A PIN is already set" (#3518).
-            openCreatePinFlow();
+            void openCreatePinFlow();
         }
     }
 
