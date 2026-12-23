@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useState } from 'react';
-import ReactMarkdown from 'react-markdown';
 import { IconImage, MarkdownWrapper, Text, TextWrapper, Title, UpgradeButton, VersionWrapper, Wrapper } from './styles';
 import { AccordionItem } from './AccordionItem/AccordionItem';
+import { ReleaseNotesMarkdown } from './ReleaseNotesMarkdown';
 import tariIcon from './tari-icon.png';
 import packageInfo from '../../../../../../package.json';
 import { useTranslation } from 'react-i18next';
@@ -88,7 +88,7 @@ export const ReleaseNotes = ({ noHeader, showScrollBars }: Props) => {
                         key={index}
                         title={section.title}
                         subtitle={section.date}
-                        content={<ReactMarkdown>{section.content}</ReactMarkdown>}
+                        content={<ReleaseNotesMarkdown content={section.content} />}
                         isOpen={openSectionIndex === index}
                         onToggle={() => toggleSection(index)}
                     />
