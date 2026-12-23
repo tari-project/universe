@@ -343,7 +343,6 @@
       "foreign": "Envoyé à une clé de réclamation que ce portefeuille ne détient pas",
       "rejected": "Réclamation rejetée",
       "confirmed": "Réclamation confirmée",
-      "not-yet-claimable": "La L2 n'a pas encore vu ce brûlage. Sur esmeralda, elle suit la L1 avec 100 blocs de retard, réessayez dans un moment.",
       "submitted": "Réclamation soumise, en attente de confirmation",
       "failed": "Échec de la réclamation",
       "approve": "Approuver la réclamation",

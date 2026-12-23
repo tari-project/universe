@@ -994,7 +994,7 @@ async fn listed_burns() -> Result<Vec<L2Burn>, TransactionError> {
 
 /// A new burn or proof file is an L1 side change, so no wallet event reports it. Sends
 /// the L2 state when the burn list changed since `last`, which makes the panel refetch
-/// its burns, and automatically submits claims for burns whose L1 block the L2 has imported.
+/// its burns, and automatically submits claims for burns the L2 can take.
 async fn poll_burns(
     sdk: &OotleSdk,
     transactions: &TransactionServiceHandle,
@@ -1019,17 +1019,18 @@ async fn poll_burns(
         warn!(target: LOG_TARGET, "Could not check burn claim keys: {e}");
         return;
     }
-    auto_claim_burns(sdk, transactions, &burns, stats.block_height).await;
+    auto_claim_burns(sdk, transactions, &burns, stats.epoch, stats.block_height).await;
 }
 
 /// Automatically claims burns that belong to one of this wallet's L2 accounts once the L2
-/// has reached their `mined_height`, skipping the PIN prompt. Burns rejected because the
-/// L2 hasn't seen them yet retry on the next block; anything else stays for the manual
-/// Claim button.
+/// is past their epoch, skipping the PIN prompt: the fee comes out of the user's own burn.
+/// A claim that errors is retried on the next block, a few times unless the L2 just can't
+/// take it yet; a burn that keeps failing stays for the manual Claim button.
 async fn auto_claim_burns(
     sdk: &OotleSdk,
     transactions: &TransactionServiceHandle,
     burns: &[L2Burn],
+    epoch: u64,
     block_height: u64,
 ) {
     let proof_dir = match burn_proofs_dir() {
@@ -1044,7 +1045,7 @@ async fn auto_claim_burns(
             .auto_claims
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        claim::ready_for_auto_claim(sdk, &proof_dir, burns, block_height, &attempts)
+        claim::ready_for_auto_claim(sdk, &proof_dir, burns, epoch, block_height, &attempts)
     };
     let ready = match ready {
         Ok(ready) => ready,
@@ -1054,41 +1055,37 @@ async fn auto_claim_burns(
         }
     };
     for (commitment, file_name, proof) in ready {
-        let Ok(_permit) = crate::wallet::send_gate::try_exclusive_permit() else {
+        let Ok(permit) = crate::wallet::send_gate::try_exclusive_permit() else {
             break;
         };
-        match claim::claim_burn(sdk, transactions, proof, file_name, async |_| Ok(())).await {
-            Ok(id) => {
-                info!(target: LOG_TARGET, "L2 auto-claim submitted: {id}");
-                INSTANCE
-                    .auto_claims
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .insert(commitment, claim::AutoClaimAttempt::RetryAfterBlock(block_height));
-                drop(_permit);
-                emit_state(sdk).await;
-            }
-            Err(e) if claim::is_not_yet_claimable_error(&e) => {
-                info!(
-                    target: LOG_TARGET,
-                    "L2 burn {commitment} is not yet claimable at height {block_height}, retrying on the next block: {e}"
-                );
-                INSTANCE
-                    .auto_claims
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .insert(commitment, claim::AutoClaimAttempt::RetryAfterBlock(block_height));
-            }
-            Err(e) => {
-                warn!(target: LOG_TARGET, "L2 auto-claim failed for {commitment}: {e}");
-                INSTANCE
-                    .auto_claims
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .insert(commitment, claim::AutoClaimAttempt::Failed);
-                drop(_permit);
-                emit_state(sdk).await;
-            }
+        let result = claim::claim_burn(sdk, transactions, proof, file_name, async |_| Ok(())).await;
+        drop(permit);
+        let state = {
+            let mut attempts = INSTANCE
+                .auto_claims
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            let state = match &result {
+                Ok(id) => {
+                    info!(target: LOG_TARGET, "L2 auto-claim submitted: {id}");
+                    claim::AutoClaimAttempt::RetryAfterBlock {
+                        height: block_height,
+                        errors: 0,
+                    }
+                }
+                Err(e) => {
+                    let previous = attempts.get(&commitment).copied();
+                    let not_yet = claim::is_not_yet_claimable_error(e);
+                    let state = claim::after_auto_claim_error(previous, block_height, not_yet);
+                    warn!(target: LOG_TARGET, "L2 auto-claim of {commitment} failed, {state:?}: {e}");
+                    state
+                }
+            };
+            attempts.insert(commitment, state);
+            state
+        };
+        if result.is_ok() || state == claim::AutoClaimAttempt::Failed {
+            emit_state(sdk).await;
         }
     }
 }

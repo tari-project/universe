@@ -339,7 +339,6 @@
       "foreign": "Bu cüzdanın sahip olmadığı bir talep anahtarına gönderildi",
       "rejected": "Talep reddedildi",
       "confirmed": "Talep onaylandı",
-      "not-yet-claimable": "L2 bu yakmayı henüz görmedi. Esmeralda'da L1'i 100 blok geriden takip eder, bir süre sonra tekrar deneyin.",
       "submitted": "Talep gönderildi, onay bekleniyor",
       "failed": "Talep başarısız oldu",
       "approve": "Talebi onayla",
