@@ -1,39 +1,39 @@
 {
-  "version": "1.6.21",
+  "version": "1.6.24",
   "notes": "Tari Universe - See the assets to download this version and install",
-  "pub_date": "2026-11-05T20:09:30.104Z",
+  "pub_date": "2026-12-09T18:51:56.529Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRbUtvKzlyYWhiOGRJNW93SjQ4REF1L3FyalFpZGIybG55ckU2WTliMm1qRTBPYUlEcU1ZMlB6ZzJ2K2ZNaVBGLzlqaEY0MjMxd1pWVXcySUJPc3VEQnFhNFZwNitoaHc0PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzkzOTA3NTQwCWZpbGU6VGFyaSBVbml2ZXJzZV8xLjYuMjFfeDY0X2VuLVVTLm1zaQl2ZXJzaW9uOjEuNi4yMQpvRENZZ0hMMmZFREIxa2s5UWR0SFh2aXNtNnNLcmx0a09HSGw4VWkxU3NwUXJCMXFYdmJBak96VFVNUGJEa2R0Q3dkdmNTN0hSUHhvTEh1VlBJeTBBUT09Cg==",
-      "url": "https://github.com/tari-project/universe/releases/download/v1.6.21/Tari.Universe_1.6.21_x64_en-US.msi"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRbUtvKzlyYWhiOFU4WkdBK00yWVhUMGQ5RDZkbm14aVEycEl0SVBySlVFa1ZYcmo2WTBVWXh4K1NQOTNSYzVFU2FyUkRUaTg3WjQvZDVUdTRZRTdHY0kxbHRSUXdvZXdVPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2ODQwNTk2CWZpbGU6VGFyaSBVbml2ZXJzZV8xLjYuMjRfeDY0X2VuLVVTLm1zaQl2ZXJzaW9uOjEuNi4yNAptVlNtU0ZHVnhoOGszV3o4OE1EcCtxSFd6bFZFby9QNUlLR0prbUFWVGVkNGhHNTJNZTdCWXZmNGpLNDRGRlY0ZThmaTJiV21mVnFPQU1WV2RBM2pEUT09Cg==",
+      "url": "https://github.com/tari-project/universe/releases/download/v1.6.24/Tari.Universe_1.6.24_x64_en-US.msi"
     },
     "windows-x86_64-msi": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRbUtvKzlyYWhiOGRJNW93SjQ4REF1L3FyalFpZGIybG55ckU2WTliMm1qRTBPYUlEcU1ZMlB6ZzJ2K2ZNaVBGLzlqaEY0MjMxd1pWVXcySUJPc3VEQnFhNFZwNitoaHc0PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzkzOTA3NTQwCWZpbGU6VGFyaSBVbml2ZXJzZV8xLjYuMjFfeDY0X2VuLVVTLm1zaQl2ZXJzaW9uOjEuNi4yMQpvRENZZ0hMMmZFREIxa2s5UWR0SFh2aXNtNnNLcmx0a09HSGw4VWkxU3NwUXJCMXFYdmJBak96VFVNUGJEa2R0Q3dkdmNTN0hSUHhvTEh1VlBJeTBBUT09Cg==",
-      "url": "https://github.com/tari-project/universe/releases/download/v1.6.21/Tari.Universe_1.6.21_x64_en-US.msi"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRbUtvKzlyYWhiOFU4WkdBK00yWVhUMGQ5RDZkbm14aVEycEl0SVBySlVFa1ZYcmo2WTBVWXh4K1NQOTNSYzVFU2FyUkRUaTg3WjQvZDVUdTRZRTdHY0kxbHRSUXdvZXdVPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2ODQwNTk2CWZpbGU6VGFyaSBVbml2ZXJzZV8xLjYuMjRfeDY0X2VuLVVTLm1zaQl2ZXJzaW9uOjEuNi4yNAptVlNtU0ZHVnhoOGszV3o4OE1EcCtxSFd6bFZFby9QNUlLR0prbUFWVGVkNGhHNTJNZTdCWXZmNGpLNDRGRlY0ZThmaTJiV21mVnFPQU1WV2RBM2pEUT09Cg==",
+      "url": "https://github.com/tari-project/universe/releases/download/v1.6.24/Tari.Universe_1.6.24_x64_en-US.msi"
     },
     "darwin-aarch64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRbUtvKzlyYWhiOGVLbTRZSVNvMHZCTjZoRjhpTytRdEY1N2VyektzQ3g0TUp0c1ZuVnE3TUdoR29laVBjM2ptc0k0bzlZZENLNjQza2FEbUdUTG42MVNhNDlwMzJndUFBPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzkzOTA5MzU3CWZpbGU6VGFyaSBVbml2ZXJzZS5hcHAudGFyLmd6CXZlcnNpb246MS42LjIxCjhaUldubEtPamxqZ25GZHpVU3lhYUFDb1NyUVBNT0pvQ01tZDNQckQ1QlZRM1drMVQ2TW5mSkVaQXNkejNMaXRMcGdxM05PT0drc3hyK2dSSlNSUER3PT0K",
-      "url": "https://github.com/tari-project/universe/releases/download/v1.6.21/Tari.Universe_1.6.21_universal.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRbUtvKzlyYWhiOGRrNzM5VUNaeDNkZXRlQVB3YmN3YWJVbDZvenUyODJPVWRsdXVvR3hRMVpkMVNXamxEVU83ckROdVFwdGxqN1puZklWMHdDUGt2aWNmMnZIOE03ZXdJPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2ODQyMjk4CWZpbGU6VGFyaSBVbml2ZXJzZS5hcHAudGFyLmd6CXZlcnNpb246MS42LjI0CjZsZGtxM0JXbzZsTWhmQ0Y5dzFWK2g5RzA1UG5CNXFTS2JrejB5V0ZPWHJRZEVWYXpYS3pmejE2RG1iU3NyWDY1TnpZd1NLZVlQYk94cUlkTHRVWURRPT0K",
+      "url": "https://github.com/tari-project/universe/releases/download/v1.6.24/Tari.Universe_1.6.24_universal.app.tar.gz"
     },
     "darwin-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRbUtvKzlyYWhiOGVLbTRZSVNvMHZCTjZoRjhpTytRdEY1N2VyektzQ3g0TUp0c1ZuVnE3TUdoR29laVBjM2ptc0k0bzlZZENLNjQza2FEbUdUTG42MVNhNDlwMzJndUFBPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzkzOTA5MzU3CWZpbGU6VGFyaSBVbml2ZXJzZS5hcHAudGFyLmd6CXZlcnNpb246MS42LjIxCjhaUldubEtPamxqZ25GZHpVU3lhYUFDb1NyUVBNT0pvQ01tZDNQckQ1QlZRM1drMVQ2TW5mSkVaQXNkejNMaXRMcGdxM05PT0drc3hyK2dSSlNSUER3PT0K",
-      "url": "https://github.com/tari-project/universe/releases/download/v1.6.21/Tari.Universe_1.6.21_universal.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRbUtvKzlyYWhiOGRrNzM5VUNaeDNkZXRlQVB3YmN3YWJVbDZvenUyODJPVWRsdXVvR3hRMVpkMVNXamxEVU83ckROdVFwdGxqN1puZklWMHdDUGt2aWNmMnZIOE03ZXdJPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2ODQyMjk4CWZpbGU6VGFyaSBVbml2ZXJzZS5hcHAudGFyLmd6CXZlcnNpb246MS42LjI0CjZsZGtxM0JXbzZsTWhmQ0Y5dzFWK2g5RzA1UG5CNXFTS2JrejB5V0ZPWHJRZEVWYXpYS3pmejE2RG1iU3NyWDY1TnpZd1NLZVlQYk94cUlkTHRVWURRPT0K",
+      "url": "https://github.com/tari-project/universe/releases/download/v1.6.24/Tari.Universe_1.6.24_universal.app.tar.gz"
     },
     "darwin-universal": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRbUtvKzlyYWhiOGVLbTRZSVNvMHZCTjZoRjhpTytRdEY1N2VyektzQ3g0TUp0c1ZuVnE3TUdoR29laVBjM2ptc0k0bzlZZENLNjQza2FEbUdUTG42MVNhNDlwMzJndUFBPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzkzOTA5MzU3CWZpbGU6VGFyaSBVbml2ZXJzZS5hcHAudGFyLmd6CXZlcnNpb246MS42LjIxCjhaUldubEtPamxqZ25GZHpVU3lhYUFDb1NyUVBNT0pvQ01tZDNQckQ1QlZRM1drMVQ2TW5mSkVaQXNkejNMaXRMcGdxM05PT0drc3hyK2dSSlNSUER3PT0K",
-      "url": "https://github.com/tari-project/universe/releases/download/v1.6.21/Tari.Universe_1.6.21_universal.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRbUtvKzlyYWhiOGRrNzM5VUNaeDNkZXRlQVB3YmN3YWJVbDZvenUyODJPVWRsdXVvR3hRMVpkMVNXamxEVU83ckROdVFwdGxqN1puZklWMHdDUGt2aWNmMnZIOE03ZXdJPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2ODQyMjk4CWZpbGU6VGFyaSBVbml2ZXJzZS5hcHAudGFyLmd6CXZlcnNpb246MS42LjI0CjZsZGtxM0JXbzZsTWhmQ0Y5dzFWK2g5RzA1UG5CNXFTS2JrejB5V0ZPWHJRZEVWYXpYS3pmejE2RG1iU3NyWDY1TnpZd1NLZVlQYk94cUlkTHRVWURRPT0K",
+      "url": "https://github.com/tari-project/universe/releases/download/v1.6.24/Tari.Universe_1.6.24_universal.app.tar.gz"
     },
     "darwin-aarch64-app": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRbUtvKzlyYWhiOGVLbTRZSVNvMHZCTjZoRjhpTytRdEY1N2VyektzQ3g0TUp0c1ZuVnE3TUdoR29laVBjM2ptc0k0bzlZZENLNjQza2FEbUdUTG42MVNhNDlwMzJndUFBPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzkzOTA5MzU3CWZpbGU6VGFyaSBVbml2ZXJzZS5hcHAudGFyLmd6CXZlcnNpb246MS42LjIxCjhaUldubEtPamxqZ25GZHpVU3lhYUFDb1NyUVBNT0pvQ01tZDNQckQ1QlZRM1drMVQ2TW5mSkVaQXNkejNMaXRMcGdxM05PT0drc3hyK2dSSlNSUER3PT0K",
-      "url": "https://github.com/tari-project/universe/releases/download/v1.6.21/Tari.Universe_1.6.21_universal.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRbUtvKzlyYWhiOGRrNzM5VUNaeDNkZXRlQVB3YmN3YWJVbDZvenUyODJPVWRsdXVvR3hRMVpkMVNXamxEVU83ckROdVFwdGxqN1puZklWMHdDUGt2aWNmMnZIOE03ZXdJPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2ODQyMjk4CWZpbGU6VGFyaSBVbml2ZXJzZS5hcHAudGFyLmd6CXZlcnNpb246MS42LjI0CjZsZGtxM0JXbzZsTWhmQ0Y5dzFWK2g5RzA1UG5CNXFTS2JrejB5V0ZPWHJRZEVWYXpYS3pmejE2RG1iU3NyWDY1TnpZd1NLZVlQYk94cUlkTHRVWURRPT0K",
+      "url": "https://github.com/tari-project/universe/releases/download/v1.6.24/Tari.Universe_1.6.24_universal.app.tar.gz"
     },
     "darwin-x86_64-app": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRbUtvKzlyYWhiOGVLbTRZSVNvMHZCTjZoRjhpTytRdEY1N2VyektzQ3g0TUp0c1ZuVnE3TUdoR29laVBjM2ptc0k0bzlZZENLNjQza2FEbUdUTG42MVNhNDlwMzJndUFBPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzkzOTA5MzU3CWZpbGU6VGFyaSBVbml2ZXJzZS5hcHAudGFyLmd6CXZlcnNpb246MS42LjIxCjhaUldubEtPamxqZ25GZHpVU3lhYUFDb1NyUVBNT0pvQ01tZDNQckQ1QlZRM1drMVQ2TW5mSkVaQXNkejNMaXRMcGdxM05PT0drc3hyK2dSSlNSUER3PT0K",
-      "url": "https://github.com/tari-project/universe/releases/download/v1.6.21/Tari.Universe_1.6.21_universal.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRbUtvKzlyYWhiOGRrNzM5VUNaeDNkZXRlQVB3YmN3YWJVbDZvenUyODJPVWRsdXVvR3hRMVpkMVNXamxEVU83ckROdVFwdGxqN1puZklWMHdDUGt2aWNmMnZIOE03ZXdJPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2ODQyMjk4CWZpbGU6VGFyaSBVbml2ZXJzZS5hcHAudGFyLmd6CXZlcnNpb246MS42LjI0CjZsZGtxM0JXbzZsTWhmQ0Y5dzFWK2g5RzA1UG5CNXFTS2JrejB5V0ZPWHJRZEVWYXpYS3pmejE2RG1iU3NyWDY1TnpZd1NLZVlQYk94cUlkTHRVWURRPT0K",
+      "url": "https://github.com/tari-project/universe/releases/download/v1.6.24/Tari.Universe_1.6.24_universal.app.tar.gz"
     },
     "darwin-universal-app": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRbUtvKzlyYWhiOGVLbTRZSVNvMHZCTjZoRjhpTytRdEY1N2VyektzQ3g0TUp0c1ZuVnE3TUdoR29laVBjM2ptc0k0bzlZZENLNjQza2FEbUdUTG42MVNhNDlwMzJndUFBPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzkzOTA5MzU3CWZpbGU6VGFyaSBVbml2ZXJzZS5hcHAudGFyLmd6CXZlcnNpb246MS42LjIxCjhaUldubEtPamxqZ25GZHpVU3lhYUFDb1NyUVBNT0pvQ01tZDNQckQ1QlZRM1drMVQ2TW5mSkVaQXNkejNMaXRMcGdxM05PT0drc3hyK2dSSlNSUER3PT0K",
-      "url": "https://github.com/tari-project/universe/releases/download/v1.6.21/Tari.Universe_1.6.21_universal.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRbUtvKzlyYWhiOGRrNzM5VUNaeDNkZXRlQVB3YmN3YWJVbDZvenUyODJPVWRsdXVvR3hRMVpkMVNXamxEVU83ckROdVFwdGxqN1puZklWMHdDUGt2aWNmMnZIOE03ZXdJPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2ODQyMjk4CWZpbGU6VGFyaSBVbml2ZXJzZS5hcHAudGFyLmd6CXZlcnNpb246MS42LjI0CjZsZGtxM0JXbzZsTWhmQ0Y5dzFWK2g5RzA1UG5CNXFTS2JrejB5V0ZPWHJRZEVWYXpYS3pmejE2RG1iU3NyWDY1TnpZd1NLZVlQYk94cUlkTHRVWURRPT0K",
+      "url": "https://github.com/tari-project/universe/releases/download/v1.6.24/Tari.Universe_1.6.24_universal.app.tar.gz"
     }
   }
 }

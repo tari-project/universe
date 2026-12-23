@@ -393,11 +393,19 @@ impl EventsEmitter {
         }
     }
 
-    pub async fn emit_mcp_server_status_update(running: bool, port: Option<u16>) {
+    pub async fn emit_mcp_server_status_update(
+        running: bool,
+        port: Option<u16>,
+        error: Option<crate::mcp::commands::McpSettingsError>,
+    ) {
         let _unused = FrontendReadyChannel::current().wait_for_ready().await;
         let event = Event {
             event_type: EventType::McpServerStatusUpdate,
-            payload: crate::events::McpServerStatusPayload { running, port },
+            payload: crate::events::McpServerStatusPayload {
+                running,
+                port,
+                error,
+            },
         };
         if let Err(e) = Self::get_app_handle()
             .await
@@ -804,6 +812,20 @@ impl EventsEmitter {
             .emit(BACKEND_STATE_UPDATE, event)
         {
             error!(target: LOG_TARGET_APP_LOGIC, "Failed to emit ClosePinDialog event: {e:?}");
+        }
+    }
+
+    /// Tells the create-PIN dialog of prompt `id` that its PIN is now set.
+    pub async fn emit_pin_created(id: u64) {
+        let event = Event {
+            event_type: EventType::PinCreated,
+            payload: id,
+        };
+        if let Err(e) = Self::get_app_handle()
+            .await
+            .emit(BACKEND_STATE_UPDATE, event)
+        {
+            error!(target: LOG_TARGET_APP_LOGIC, "Failed to emit PinCreated event: {e:?}");
         }
     }
     pub async fn emit_update_gpu_devices_settings(payload: GpuDevicesSettingsByMiner) {

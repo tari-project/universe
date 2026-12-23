@@ -8,6 +8,7 @@ export const TextButton = ({
     colorIntensity,
     size = 'medium',
     fluid,
+    type = 'button',
     ...props
 }: ExtendedButtonProps) => {
     return (
@@ -17,6 +18,7 @@ export const TextButton = ({
             $variant={variant}
             $size={size}
             $fluid={fluid}
+            type={type}
             {...props}
         >
             {children}

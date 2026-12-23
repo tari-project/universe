@@ -43,6 +43,8 @@ export default function User() {
                     i18nKey="logged-in-as"
                     ns="airdrop"
                     values={{ twitter: name }}
+                    tOptions={{ interpolation: { escapeValue: true } }}
+                    shouldUnescape
                     components={{ strong: <strong /> }}
                 />
             </Typography>

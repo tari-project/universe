@@ -110,6 +110,7 @@ mod mining;
 mod mining_status_manager;
 mod mm_proxy_adapter;
 mod mm_proxy_manager;
+mod navigation_guard;
 mod network_utils;
 mod node;
 mod ootle;
@@ -419,7 +420,8 @@ fn main() {
         }))
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_cli::init())
-        .plugin(tauri_plugin_http::init());
+        .plugin(tauri_plugin_http::init())
+        .plugin(navigation_guard::init());
     #[cfg(feature = "test-mode")]
     let builder = builder.plugin(tauri_remote_ui::init());
     let app = builder
@@ -466,6 +468,7 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            commands::clipboard_needs_webview,
             commands::discard_unreadable_wallet_config,
             commands::download_and_start_installer,
             commands::exit_application,
@@ -477,6 +480,7 @@ fn main() {
             commands::get_network,
             commands::get_seed_words,
             commands::get_tor_config,
+            commands::get_tor_entry_guards,
             commands::import_seed_words,
             commands::revert_to_internal_wallet,
             commands::log_web_message,
@@ -530,7 +534,7 @@ fn main() {
             commands::enable_l2_wallet,
             commands::unlock_l2_wallet,
             commands::l2_create_pin_and_enable,
-            commands::set_ootle_indexer_url,
+            commands::set_ootle_indexer_urls,
             commands::l2_get_state,
             commands::l2_default_claim_public_key,
             commands::l2_get_seed_words,
@@ -541,6 +545,9 @@ fn main() {
             commands::l2_claim_burn,
             commands::l2_send,
             commands::l2_send_from_tapplet,
+            commands::l2_shield,
+            commands::l2_unshield,
+            commands::l2_max_conversion,
             commands::l2_validate_address,
             commands::verify_address_for_send,
             commands::validate_minotari_amount,
