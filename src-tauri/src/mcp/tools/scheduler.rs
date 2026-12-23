@@ -21,11 +21,15 @@
 // USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 use crate::configs::config_core::ConfigCore;
+use crate::configs::config_mining::ConfigMining;
 use crate::configs::trait_config::ConfigImpl;
 use crate::event_scheduler::{
     EventScheduler, SchedulerEventTiming, SchedulerEventType, TimePeriod,
 };
 use crate::events_emitter::EventsEmitter;
+use crate::mcp::tools::mining::resolve_canonical_mining_mode;
+
+pub const SCHEDULER_EVENT_ID: &str = "mining_schedule";
 
 pub async fn list_scheduled_events() -> Result<String, String> {
     let events = EventScheduler::instance()
@@ -40,7 +44,6 @@ pub async fn list_scheduled_events() -> Result<String, String> {
 }
 
 pub struct MiningWindowParams {
-    pub event_id: String,
     pub mining_mode: String,
     pub start_hour: i64,
     pub start_minute: Option<i64>,
@@ -53,29 +56,45 @@ pub struct MiningWindowParams {
 pub async fn schedule_mining_window(params: MiningWindowParams) -> Result<String, String> {
     let start_period = parse_time_period(&params.start_period)?;
     let end_period = parse_time_period(&params.end_period)?;
+    let start_minute = params.start_minute.unwrap_or(0);
+    let end_minute = params.end_minute.unwrap_or(0);
+    validate_minute(start_minute, "start_minute")?;
+    validate_minute(end_minute, "end_minute")?;
+
+    let mining_mode = {
+        let config = ConfigMining::content().await;
+        resolve_canonical_mining_mode(&params.mining_mode, config.mining_modes())?
+    };
 
     let timing = SchedulerEventTiming::parse_between_variant(
         params.start_hour,
-        params.start_minute.unwrap_or(0),
+        start_minute,
         start_period,
         params.end_hour,
-        params.end_minute.unwrap_or(0),
+        end_minute,
         end_period,
     )
     .map_err(|e| e.to_string())?;
 
-    let event_type = SchedulerEventType::Mine {
-        mining_mode: params.mining_mode,
-    };
+    let event_type = SchedulerEventType::Mine { mining_mode };
 
     EventScheduler::instance()
-        .schedule_event(event_type, params.event_id.clone(), timing)
+        .schedule_event(event_type, SCHEDULER_EVENT_ID.to_string(), timing)
         .await
         .map_err(|e| e.to_string())?;
 
     EventsEmitter::emit_core_config_loaded(&ConfigCore::content().await).await;
 
-    Ok(serde_json::json!({"status": "scheduled", "event_id": params.event_id}).to_string())
+    Ok(serde_json::json!({"status": "scheduled", "event_id": SCHEDULER_EVENT_ID}).to_string())
+}
+
+fn validate_minute(minute: i64, field: &str) -> Result<(), String> {
+    if !(0..=55).contains(&minute) || minute % 5 != 0 {
+        return Err(format!(
+            "{field} must be between 0 and 55 in steps of 5, got {minute}"
+        ));
+    }
+    Ok(())
 }
 
 fn parse_time_period(period: &str) -> Result<TimePeriod, String> {
@@ -95,4 +114,23 @@ pub async fn cancel_scheduled_event(event_id: String) -> Result<String, String> 
     EventsEmitter::emit_core_config_loaded(&ConfigCore::content().await).await;
 
     Ok(serde_json::json!({"status": "cancelled", "event_id": event_id}).to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_minute;
+
+    #[test]
+    fn minute_grid_matches_ui_picker() {
+        for minute in 0..=55 {
+            assert_eq!(
+                validate_minute(minute, "start_minute").is_ok(),
+                minute % 5 == 0,
+                "minute {minute}"
+            );
+        }
+        for minute in [-1, 56, 57, 60] {
+            assert!(validate_minute(minute, "end_minute").is_err());
+        }
+    }
 }
