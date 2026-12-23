@@ -95,7 +95,7 @@ const fmt = (n: bigint) => n.toLocaleString('en-US');
 /** Network-wide XTM burned and claimed on Ootle, polled from the configured Ootle indexer every minute. Shows nothing until a valid response lands. */
 export function L2BurnStats() {
     const { t } = useTranslation('wallet');
-    const indexerUrl = useConfigCoreStore((s) => s.ootle_indexer_url);
+    const indexerUrl = useConfigCoreStore((s) => s.ootle_indexer_urls?.[0]);
     const [result, setResult] = useState<{ url: string; economics: NetworkEconomics }>();
     const url = economicsUrl(indexerUrl);
 

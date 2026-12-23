@@ -26,13 +26,13 @@ describe('L2BurnStats', () => {
     beforeEach(() => {
         vi.useFakeTimers();
         fetchSpy = vi.spyOn(globalThis, 'fetch');
-        useConfigCoreStore.setState({ ootle_indexer_url: 'https://indexer-a.ootle.tari.com/' });
+        useConfigCoreStore.setState({ ootle_indexer_urls: ['https://indexer-a.ootle.tari.com/'] });
     });
 
     afterEach(() => {
         vi.restoreAllMocks();
         vi.useRealTimers();
-        useConfigCoreStore.setState({ ootle_indexer_url: undefined });
+        useConfigCoreStore.setState({ ootle_indexer_urls: undefined });
     });
 
     const renderCard = async () => {
@@ -55,7 +55,7 @@ describe('L2BurnStats', () => {
     });
 
     it('resolves subpath indexer URLs without a trailing slash', async () => {
-        useConfigCoreStore.setState({ ootle_indexer_url: 'http://localhost:18300/proxy' });
+        useConfigCoreStore.setState({ ootle_indexer_urls: ['http://localhost:18300/proxy'] });
         fetchSpy.mockResolvedValue(jsonResponse(economics));
         await renderCard();
 
@@ -88,7 +88,7 @@ describe('L2BurnStats', () => {
                     resolveSecond = resolve;
                 })
         );
-        act(() => useConfigCoreStore.setState({ ootle_indexer_url: 'https://esme-indexer-a.ootle.tari.com/' }));
+        act(() => useConfigCoreStore.setState({ ootle_indexer_urls: ['https://esme-indexer-a.ootle.tari.com/'] }));
         expect(screen.queryByTestId('l2-burn-stats')).not.toBeInTheDocument();
 
         await act(async () => {
@@ -103,8 +103,8 @@ describe('L2BurnStats', () => {
     });
 
     it('makes no request and stays hidden when no valid indexer URL is configured', async () => {
-        for (const url of [undefined, null, '', 'ftp://indexer.example/', 'not-a-url']) {
-            useConfigCoreStore.setState({ ootle_indexer_url: url });
+        for (const urls of [undefined, [], [''], ['ftp://indexer.example/'], ['not-a-url']]) {
+            useConfigCoreStore.setState({ ootle_indexer_urls: urls });
             const { unmount } = render(<L2BurnStats />);
             await act(() => vi.advanceTimersByTimeAsync(0));
             expect(fetchSpy).not.toHaveBeenCalled();
