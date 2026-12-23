@@ -615,6 +615,8 @@ jobs:
     permissions:
       contents: read
     uses: ./.github/workflows/flatpak.yml
+    # The Flatpak compiles the same build secrets as the other platforms.
+    secrets: inherit
     with:
       tari_network: ${{ needs.set-matrix.outputs.tari_network }}
 
