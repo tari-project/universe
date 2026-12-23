@@ -103,6 +103,56 @@ jobs:
           fi
           grep -nE '^    TARI_(TARGET_)?NETWORK: |--features release-ci' flatpak/com.tari.universe.yml
 
+      # release.yml passes the build secrets to the Windows/macOS builds as env
+      # vars, which win over the committed env.<network> file. flatpak-builder
+      # does not pass the runner's env into the build, so write the same values
+      # into the env file it compiles instead. Same split as release.yml:
+      # release branches get the production secrets, everything else the beta
+      # ones. Empty values (e.g. a fork without the secrets) keep the committed
+      # line. A manual run of some other ref (e.g. a PR) gets no secrets: that
+      # ref's manifest could copy them out of the build.
+      - name: Apply build secrets
+        if: ${{ !inputs.ref }}
+        env:
+          TARI_NETWORK: ${{ inputs.tari_network }}
+          IS_RELEASE: ${{ startsWith(github.ref, 'refs/heads/release') }}
+          PROD_AIRDROP_WEBSOCKET_CRYPTO_KEY: ${{ secrets.PROD_AIRDROP_WEBSOCKET_CRYPTO_KEY }}
+          MAINNET_BRIDGE_WALLET_CONNECT_PROJECT_ID: ${{ secrets.MAINNET_BRIDGE_WALLET_CONNECT_PROJECT_ID }}
+          MAINNET_BRIDGE_BACKEND_API_URL: ${{ secrets.MAINNET_BRIDGE_BACKEND_API_URL }}
+          BETA_AIRDROP_BASE_URL: ${{ secrets.BETA_AIRDROP_BASE_URL }}
+          BETA_AIRDROP_API_BASE_URL: ${{ secrets.BETA_AIRDROP_API_BASE_URL }}
+          BETA_TELEMETRY_API_URL: ${{ secrets.BETA_TELEMETRY_API_URL }}
+          DEV_AIRDROP_WEBSOCKET_CRYPTO_KEY: ${{ secrets.DEV_AIRDROP_WEBSOCKET_CRYPTO_KEY }}
+          ESMERALDA_BRIDGE_WALLET_CONNECT_PROJECT_ID: ${{ secrets.ESMERALDA_BRIDGE_WALLET_CONNECT_PROJECT_ID }}
+          ESMERALDA_BRIDGE_BACKEND_API_URL: ${{ secrets.ESMERALDA_BRIDGE_BACKEND_API_URL }}
+        run: |
+          set -euo pipefail
+          file="src-tauri/env.${TARI_NETWORK}"
+          [ -f "$file" ] || { echo "missing $file" >&2; exit 1; }
+          # set KEY VALUE: replace KEY's line, or append it. Values travel through
+          # the environment so awk never parses them as code.
+          set_var() {
+            [ -n "$2" ] || { echo "$1: no secret, keeping committed value"; return 0; }
+            K="$1" V="$2" awk 'BEGIN { k = ENVIRON["K"]; v = ENVIRON["V"] }
+              index($0, k "=") == 1 { print k "=" v; done = 1; next } { print }
+              END { if (!done) print k "=" v }' "$file" > "$file.new"
+            mv "$file.new" "$file"
+            echo "$1: set from secret"
+          }
+          if [ "$IS_RELEASE" = true ]; then
+            set_var AIRDROP_WEBSOCKET_CRYPTO_KEY "$PROD_AIRDROP_WEBSOCKET_CRYPTO_KEY"
+            set_var BRIDGE_WALLET_CONNECT_PROJECT_ID "$MAINNET_BRIDGE_WALLET_CONNECT_PROJECT_ID"
+            set_var BRIDGE_BACKEND_API_URL "$MAINNET_BRIDGE_BACKEND_API_URL"
+          else
+            set_var AIRDROP_BASE_URL "$BETA_AIRDROP_BASE_URL"
+            set_var AIRDROP_API_BASE_URL "$BETA_AIRDROP_API_BASE_URL"
+            set_var TELEMETRY_API_URL "$BETA_TELEMETRY_API_URL"
+            set_var EXCHANGE_ID universal
+            set_var AIRDROP_WEBSOCKET_CRYPTO_KEY "$DEV_AIRDROP_WEBSOCKET_CRYPTO_KEY"
+            set_var BRIDGE_WALLET_CONNECT_PROJECT_ID "$ESMERALDA_BRIDGE_WALLET_CONNECT_PROJECT_ID"
+            set_var BRIDGE_BACKEND_API_URL "$ESMERALDA_BRIDGE_BACKEND_API_URL"
+          fi
+
       - name: Set production identity and release metadata
         env:
           TARI_NETWORK: ${{ inputs.tari_network }}

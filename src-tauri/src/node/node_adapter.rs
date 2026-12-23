@@ -30,14 +30,14 @@ use async_trait::async_trait;
 use chrono::{NaiveDateTime, TimeZone, Utc};
 use futures::StreamExt;
 use log::{error, info, warn};
-use minotari_node_grpc_client::BaseNodeGrpcClient;
 use minotari_node_grpc_client::grpc::{
     Empty, GetNetworkStateRequest, ListHeadersRequest, SyncProgressResponse, SyncState,
 };
+use minotari_node_grpc_client::{BaseNodeGrpcClient, GrpcClientConfig};
 use minotari_node_wallet_client::BaseNodeWalletClient;
 use serde::Serialize;
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 use std::time::{Duration, SystemTime};
@@ -182,9 +182,10 @@ impl NodeAdapterService {
             };
             (status, 1)
         } else {
-            let mut grpc_client = BaseNodeGrpcClient::connect(self.connection_address.clone())
-                .await
-                .map_err(|_| NodeStatusMonitorError::NodeNotStarted)?;
+            let mut grpc_client =
+                BaseNodeGrpcClient::connect(&self.connection_address, &GrpcClientConfig::default())
+                    .await
+                    .map_err(|_| NodeStatusMonitorError::NodeNotStarted)?;
             let res = grpc_client
                 .get_network_state(GetNetworkStateRequest {})
                 .await
@@ -229,9 +230,10 @@ impl NodeAdapterService {
 
     pub async fn get_recent_block_stats(&self, limit: u64) -> Result<Vec<LocalBlockStats>, Error> {
         let limit = limit.min(100);
-        let mut grpc_client = BaseNodeGrpcClient::connect(self.connection_address.clone())
-            .await
-            .map_err(|e| anyhow!("Failed to connect to gRPC: {e}"))?;
+        let mut grpc_client =
+            BaseNodeGrpcClient::connect(&self.connection_address, &GrpcClientConfig::default())
+                .await
+                .map_err(|e| anyhow!("Failed to connect to gRPC: {e}"))?;
 
         let request = ListHeadersRequest {
             from_height: 0,
@@ -283,7 +285,9 @@ impl NodeAdapterService {
     }
 
     pub async fn get_identity(&self) -> Result<NodeIdentity, Error> {
-        let mut client = BaseNodeGrpcClient::connect(self.connection_address.clone()).await?;
+        let mut client =
+            BaseNodeGrpcClient::connect(&self.connection_address, &GrpcClientConfig::default())
+                .await?;
         let id = client.identify(Empty {}).await?;
         let res = id.into_inner();
 
@@ -307,7 +311,7 @@ impl NodeAdapterService {
             None
         } else {
             Some(
-                BaseNodeGrpcClient::connect(self.connection_address.clone())
+                BaseNodeGrpcClient::connect(&self.connection_address, &GrpcClientConfig::default())
                     .await
                     .map_err(|_e| NodeStatusMonitorError::NodeNotStarted)?,
             )
@@ -374,7 +378,9 @@ impl NodeAdapterService {
     }
 
     pub async fn list_connected_peers(&self) -> Result<Vec<String>, anyhow::Error> {
-        let mut client = BaseNodeGrpcClient::connect(self.connection_address.clone()).await?;
+        let mut client =
+            BaseNodeGrpcClient::connect(&self.connection_address, &GrpcClientConfig::default())
+                .await?;
         let peers_list = client
             .list_connected_peers(Empty {})
             .await
@@ -579,33 +585,25 @@ impl StatusMonitor for NodeStatusMonitor {
         }
 
         if let Some(ref base_path) = self.base_path {
-            let _unused = fs::remove_dir_all(
-                base_path
-                    .join("node")
-                    .join(Network::get_current().to_string().to_lowercase())
-                    .join("peer_db"),
-            )
-            .await;
-
-            let _unused = fs::remove_dir_all(
-                base_path
-                    .join("node")
-                    .join(Network::get_current().to_string().to_lowercase())
-                    .join("libtor"),
-            )
-            .await;
-
-            let _unused = fs::remove_dir_all(base_path.join("tor-data")).await;
-            let _unused = fs::remove_dir_all(
-                base_path
-                    .join("node")
-                    .join(Network::get_current().to_string().to_lowercase())
-                    .join("config"),
-            )
-            .await;
+            remove_unhealthy_node_state(base_path).await;
         }
 
         Ok(HandleUnhealthyResult::Continue)
+    }
+}
+
+/// Drops the local node's state before it is restarted after a failed health check.
+///
+/// `tor-data` is deliberately absent: it is the external Tor process's DataDirectory and holds
+/// `control_auth_cookie`. Tor is not restarted with the node, so deleting it leaves a running Tor
+/// whose control port still advertises cookie auth while the cookie file is gone; the restarted
+/// node then cannot read `control_auth=cookie=@<path>` and exits again.
+async fn remove_unhealthy_node_state(base_path: &Path) {
+    let node_network_dir = base_path
+        .join("node")
+        .join(Network::get_current().to_string().to_lowercase());
+    for dir in ["peer_db", "libtor", "config"] {
+        let _unused = fs::remove_dir_all(node_network_dir.join(dir)).await;
     }
 }
 
@@ -895,6 +893,31 @@ mod tests {
             best_block_height,
             done_info.percentage
         ));
+    }
+
+    #[tokio::test]
+    async fn unhealthy_cleanup_drops_node_state_but_keeps_tor_data() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let node_network_dir = temp
+            .path()
+            .join("node")
+            .join(Network::get_current().to_string().to_lowercase());
+        for dir in ["peer_db", "libtor", "config"] {
+            let dir = node_network_dir.join(dir);
+            std::fs::create_dir_all(&dir).expect("create node state dir");
+            std::fs::write(dir.join("state"), b"x").expect("write node state file");
+        }
+        let tor_data = temp.path().join("tor-data");
+        std::fs::create_dir_all(&tor_data).expect("create tor-data");
+        let cookie = tor_data.join("control_auth_cookie");
+        std::fs::write(&cookie, [0xab; 32]).expect("write cookie");
+
+        remove_unhealthy_node_state(temp.path()).await;
+
+        assert!(cookie.exists(), "tor-data/control_auth_cookie must survive");
+        assert!(!node_network_dir.join("peer_db").exists());
+        assert!(!node_network_dir.join("libtor").exists());
+        assert!(!node_network_dir.join("config").exists());
     }
 
     #[test]

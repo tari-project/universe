@@ -13,9 +13,14 @@ export const BoxWrapper = styled.div`
 `;
 
 export const TopButton = styled.button`
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    width: 30px;
+    height: 31px;
     cursor: pointer;
     transition: transform 0.2s ease;
-    height: 31px;
 
     &:hover {
         transform: scale(1.1);
@@ -26,13 +31,16 @@ export const TopWrapper = styled.div`
     display: flex;
     justify-content: space-between;
     align-items: center;
+    gap: 8px;
     width: 100%;
     padding: 5px 0 10px 0;
-    ${({ theme }) => theme.palette.base};
 `;
 
 export const Title = styled.div`
+    flex: 1 1 auto;
+    min-width: 0;
     font-size: 18px;
     font-weight: 600;
     line-height: 1.2;
+    overflow-wrap: anywhere;
 `;

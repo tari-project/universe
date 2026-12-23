@@ -34,7 +34,7 @@ use std::{
 
 use anyhow::{anyhow, bail};
 use log::warn;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tari_crypto::{
     keys::PublicKey as _,
     ristretto::{RistrettoPublicKey, RistrettoSecretKey},
@@ -74,7 +74,7 @@ use tari_template_lib::{
 
 use super::{
     LOG_TARGET, OotleSdk,
-    send::{MAX_L2_FEE, VALIDITY_EPOCHS, check_fee, submit, with_indexer_timeout},
+    send::{Conversion, MAX_L2_FEE, VALIDITY_EPOCHS, check_fee, submit, with_indexer_timeout},
 };
 use crate::wallet::minotari_wallet::MinotariWalletManager;
 
@@ -112,12 +112,12 @@ pub struct L2Burn {
     pub timestamp: u64,
 }
 
-/// How a submitted claim or send ended on L2.
+/// How a submitted claim, send or conversion ended on L2.
 #[derive(Clone, Debug, Serialize, PartialEq)]
 pub struct L2ClaimResult {
-    /// "claim" or "send".
+    /// "claim", "send", "shield" or "unshield".
     pub kind: &'static str,
-    /// Hex, the claimed burn's commitment. `None` for a send.
+    /// Hex, the claimed burn's commitment. `None` for anything but a claim.
     pub commitment: Option<String>,
     pub accepted: bool,
     /// Why the claim was rejected, when the L2 said.
@@ -127,21 +127,46 @@ pub struct L2ClaimResult {
 }
 
 impl L2ClaimResult {
-    /// The result for a claim of the proof `file` ({claim key}-{commitment}.json), or for
-    /// a send when there's no file.
-    fn new(file: Option<&str>, accepted: bool, reason: Option<String>, not_yet: bool) -> Self {
-        let commitment = file.map(|file| {
-            file.strip_suffix(".json")
-                .and_then(|name| name.rsplit_once('-'))
-                .map_or(file, |(_, commitment)| commitment)
-                .to_string()
-        });
+    fn new(pending: &Pending, accepted: bool, reason: Option<String>, not_yet: bool) -> Self {
+        let commitment = match pending {
+            Pending::Claim(file) => Some(
+                file.strip_suffix(".json")
+                    .and_then(|name| name.rsplit_once('-'))
+                    .map_or(file.as_str(), |(_, commitment)| commitment)
+                    .to_string(),
+            ),
+            Pending::Conversion { .. } | Pending::Send => None,
+        };
         Self {
-            kind: if file.is_some() { "claim" } else { "send" },
-            not_yet_claimable: file.is_some() && not_yet,
+            kind: pending.kind(),
+            not_yet_claimable: matches!(pending, Pending::Claim(_)) && not_yet,
             commitment,
             accepted,
             reason,
+        }
+    }
+}
+
+/// What a submitted transaction is waiting to report, as saved in [`PENDING_CLAIMS_FILE`].
+/// A claim saves as its proof file name and a send as `null`, as they did before
+/// conversions were tracked, so a file an older version wrote still loads.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Pending {
+    /// A claim of the burn proof in this file ({claim key}-{commitment}.json).
+    Claim(String),
+    /// A shield or unshield of the account's own funds.
+    Conversion { conversion: Conversion },
+    /// A send to another address.
+    Send,
+}
+
+impl Pending {
+    fn kind(&self) -> &'static str {
+        match self {
+            Pending::Claim(_) => "claim",
+            Pending::Conversion { conversion } => conversion.as_str(),
+            Pending::Send => "send",
         }
     }
 }
@@ -242,10 +267,124 @@ pub fn mark_foreign(sdk: &OotleSdk, burns: &mut [L2Burn]) -> Result<(), anyhow::
     Ok(())
 }
 
+/// Tracks an auto-claim attempt for a burn commitment during the current unlock session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AutoClaimAttempt {
+    /// Submitted, or not taken yet, at L1 block `height`; tried again once the L2 is past
+    /// it. `errors` counts the attempts that failed for another reason.
+    RetryAfterBlock { height: u64, errors: u8 },
+    /// Failed too often, or rejected on L2; left for the manual Claim button.
+    Failed,
+}
+
+/// Auto-claim errors other than the L2 not having the burn yet (an indexer timeout, the
+/// checkpoints still behind the claim's epoch) that are retried before giving up.
+// ponytail: fixed count, one try per block; add backoff if indexer outages outlast it.
+const MAX_AUTO_CLAIM_ERRORS: u8 = 5;
+
+/// The attempt state after an auto-claim at L1 block `height` errored: one the L2 just
+/// can't take yet waits for the next block, anything else counts toward
+/// [`MAX_AUTO_CLAIM_ERRORS`].
+pub fn after_auto_claim_error(
+    previous: Option<AutoClaimAttempt>,
+    height: u64,
+    not_yet: bool,
+) -> AutoClaimAttempt {
+    let errors = match previous {
+        Some(AutoClaimAttempt::RetryAfterBlock { errors, .. }) => errors,
+        Some(AutoClaimAttempt::Failed) => return AutoClaimAttempt::Failed,
+        None => 0,
+    };
+    let errors = if not_yet { errors } else { errors + 1 };
+    if errors >= MAX_AUTO_CLAIM_ERRORS {
+        AutoClaimAttempt::Failed
+    } else {
+        AutoClaimAttempt::RetryAfterBlock { height, errors }
+    }
+}
+
+#[derive(Debug)]
+struct BurnNotYetClaimable(String);
+
+impl std::fmt::Display for BurnNotYetClaimable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for BurnNotYetClaimable {}
+
+/// True if `error` came from the L2 not having seen the burn's L1 block yet.
+pub fn is_not_yet_claimable_error(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| cause.is::<BurnNotYetClaimable>())
+}
+
 /// True if a claim was rejected because the burn's L1 block isn't synced into a
 /// claimable epoch yet, rather than because the claim is bad.
 fn is_burn_not_yet_claimable(reject: &RejectReason) -> bool {
     reject.execution_failure_code() == Some(ExecutionFailureCode::NotYetValid)
+}
+
+/// Claimable burns in `dir` the L2 at `epoch` can take (see [`ensure_claimable_in`]),
+/// that belong to one of this wallet's L2 accounts, have no claim already waiting on the
+/// network, and are due for an auto-claim attempt at L1 block `block_height`.
+pub fn ready_for_auto_claim(
+    sdk: &OotleSdk,
+    dir: &Path,
+    burns: &[L2Burn],
+    epoch: u64,
+    block_height: u64,
+    attempts: &HashMap<String, AutoClaimAttempt>,
+) -> Result<Vec<(String, String, BurnProof)>, anyhow::Error> {
+    let mut ready = Vec::new();
+    for burn in burns {
+        if burn.status != "claimable" {
+            continue;
+        }
+        match attempts.get(&burn.commitment) {
+            Some(AutoClaimAttempt::Failed) => continue,
+            Some(AutoClaimAttempt::RetryAfterBlock { height, .. }) if block_height <= *height => {
+                continue;
+            }
+            _ => {}
+        }
+        let Ok((file, proof)) = find_claimable(dir, &burn.commitment) else {
+            continue;
+        };
+        if epoch <= proof.mined_in_epoch {
+            continue;
+        }
+        if sdk
+            .accounts_api()
+            .get_account_by_public_key(&proof.account_key)
+            .optional()?
+            .is_none()
+        {
+            continue;
+        }
+        ready.push((burn.commitment.clone(), file, proof));
+    }
+    Ok(ready)
+}
+
+/// Updates `attempts` when a tracked claim settles on L2: an accepted claim clears its
+/// entry, a claim rejected because the L2 hasn't seen the burn yet keeps waiting for the
+/// next block, and any other rejection marks it failed so the manual Claim button takes
+/// over.
+pub fn record_claim_result(
+    attempts: &mut HashMap<String, AutoClaimAttempt>,
+    result: &L2ClaimResult,
+) {
+    let Some(commitment) = &result.commitment else {
+        return;
+    };
+    if result.accepted {
+        attempts.remove(commitment);
+    } else if !result.not_yet_claimable {
+        attempts.insert(commitment.clone(), AutoClaimAttempt::Failed);
+    } else {
+        // Keeps its entry and retries once the L2 is past the block it was submitted at.
+    }
 }
 
 /// The claimable proof for `commitment` and its file name.
@@ -265,7 +404,7 @@ pub fn find_claimable(dir: &Path, commitment: &str) -> Result<(String, BurnProof
 fn ensure_no_pending_claim(dir: &Path, file: &str) -> Result<(), anyhow::Error> {
     if load_claims(dir)
         .values()
-        .any(|f| f.as_deref() == Some(file))
+        .any(|pending| matches!(pending, Pending::Claim(f) if f == file))
     {
         bail!("This burn already has a claim waiting for the network.");
     }
@@ -375,11 +514,10 @@ fn proof_path(dir: &Path, proof_file: &str) -> Result<std::path::PathBuf, anyhow
     Ok(dir.join(name))
 }
 
-/// Submitted claims and sends, transaction id to the claim's proof file or `None` for
-/// a send.
-type Tracked = HashMap<TransactionId, Option<String>>;
+/// Submitted claims, sends and conversions, by transaction id.
+type Tracked = HashMap<TransactionId, Pending>;
 
-/// The submitted claims and sends saved in `dir`.
+/// The submitted claims, sends and conversions saved in `dir`.
 fn load_claims(dir: &Path) -> Tracked {
     let read = match std::fs::read(dir.join(PENDING_CLAIMS_FILE)) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return HashMap::new(),
@@ -424,10 +562,10 @@ fn update_tracked<R>(dir: &Path, change: impl FnOnce(&mut Tracked) -> R) -> R {
     result
 }
 
-/// Remembers a transaction about to be submitted, a claim of `claim_file` or a send when
-/// that's `None`, so its outcome is reported whenever it settles.
-pub fn track(dir: &Path, id: TransactionId, claim_file: Option<String>) {
-    update_tracked(dir, |tracked| tracked.insert(id, claim_file));
+/// Remembers a transaction about to be submitted, so its outcome is reported whenever it
+/// settles.
+pub fn track(dir: &Path, id: TransactionId, pending: Pending) {
+    update_tracked(dir, |tracked| tracked.insert(id, pending));
 }
 
 /// Forgets a transaction that was never submitted.
@@ -447,24 +585,26 @@ fn mark_claimed(dir: &Path, file: &str) {
 /// proof file moves into the claimed directory, a rejected claim's stays claimable.
 fn settle(
     dir: &Path,
-    file: Option<String>,
+    pending: Pending,
     accepted: bool,
     reason: Option<String>,
     not_yet: bool,
 ) -> L2ClaimResult {
-    match (&file, accepted) {
-        (Some(file), true) => mark_claimed(dir, file),
-        (Some(_), false) => {
+    match (&pending, accepted) {
+        (Pending::Claim(file), true) => mark_claimed(dir, file),
+        (Pending::Claim(_), false) => {
             warn!(target: LOG_TARGET, "An L2 claim was rejected, its burn stays claimable: {reason:?}")
         }
-        (None, true) => {}
-        (None, false) => warn!(target: LOG_TARGET, "An L2 send was rejected: {reason:?}"),
+        (_, true) => {}
+        (_, false) => {
+            warn!(target: LOG_TARGET, "An L2 {} was rejected: {reason:?}", pending.kind())
+        }
     }
-    L2ClaimResult::new(file.as_deref(), accepted, reason, not_yet)
+    L2ClaimResult::new(&pending, accepted, reason, not_yet)
 }
 
-/// Settles tracked claims and sends that finished while nothing was listening (Universe
-/// was closed or events were missed) and returns how they ended. `status` looks a
+/// Settles tracked claims, sends and conversions that finished while nothing was listening
+/// (Universe was closed or events were missed) and returns how they ended. `status` looks a
 /// transaction up in the wallet, `None` when the wallet doesn't have it. Accepted and
 /// rejected ones settle, unknown ones are dropped (their burn is claimable again),
 /// pending ones stay.
@@ -474,18 +614,18 @@ pub fn reconcile_claims(
 ) -> Vec<L2ClaimResult> {
     update_tracked(dir, |tracked| {
         let mut ended = Vec::new();
-        tracked.retain(|id, file| match status(*id) {
+        tracked.retain(|id, pending| match status(*id) {
             Ok(Some(TransactionStatus::New | TransactionStatus::Pending)) => true,
             Ok(Some(status)) => {
-                ended.push((file.take(), status == TransactionStatus::Accepted));
+                ended.push((pending.clone(), status == TransactionStatus::Accepted));
                 false
             }
             Ok(None) => {
-                if file
-                    .as_deref()
-                    .is_some_and(|f| !dir.join(f).exists() && dir.join(CLAIMED_DIR).join(f).is_file())
+                if let Pending::Claim(f) = pending
+                    && !dir.join(&*f).exists()
+                    && dir.join(CLAIMED_DIR).join(&*f).is_file()
                 {
-                    ended.push((file.take(), true));
+                    ended.push((pending.clone(), true));
                 } else {
                     warn!(target: LOG_TARGET, "The wallet has no record of {id}, no longer tracking it");
                 }
@@ -498,12 +638,12 @@ pub fn reconcile_claims(
         });
         ended
             .into_iter()
-            .map(|(file, accepted)| settle(dir, file, accepted, None, false))
+            .map(|(pending, accepted)| settle(dir, pending, accepted, None, false))
             .collect()
     })
 }
 
-/// How a tracked claim or send ended, once it finalizes or turns out invalid. `None` for
+/// How a tracked transaction ended, once it finalizes or turns out invalid. `None` for
 /// any other event or a transaction that isn't tracked.
 pub fn track_claim(dir: &Path, event: &WalletEvent) -> Option<L2ClaimResult> {
     let (id, reject, invalid) = match event {
@@ -525,8 +665,8 @@ pub fn track_claim(dir: &Path, event: &WalletEvent) -> Option<L2ClaimResult> {
         None => None,
     };
     let not_yet = reject.is_some_and(is_burn_not_yet_claimable);
-    let file = update_tracked(dir, |tracked| tracked.remove(&id))?;
-    Some(settle(dir, file, reason.is_none(), reason, not_yet))
+    let pending = update_tracked(dir, |tracked| tracked.remove(&id))?;
+    Some(settle(dir, pending, reason.is_none(), reason, not_yet))
 }
 
 /// The wallet SDK verifies this read against a trusted validator committee.
@@ -600,6 +740,11 @@ pub async fn claim_burn(
         .await?
         .map_err(|e| anyhow!("The claim fee estimate failed: {e}"))?;
     if let Some(reason) = result.finalize.any_reject() {
+        if is_burn_not_yet_claimable(reason) {
+            return Err(
+                BurnNotYetClaimable(format!("The claim would be rejected: {reason}")).into(),
+            );
+        }
         if verified_claim_tombstone_exists(sdk, &proof).await? {
             mark_claimed(&proof_dir, &file_name);
             bail!("This burn has already been claimed on Layer 2: {reason}");
@@ -625,7 +770,7 @@ pub async fn claim_burn(
         transaction,
         context,
         None,
-        Some(file_name),
+        Pending::Claim(file_name),
     )
     .await
 }
@@ -634,11 +779,12 @@ pub async fn claim_burn(
 /// its validators have the burn's L1 block. Before that the network rejects the claim.
 fn ensure_claimable_in(epoch: Epoch, mined_in_epoch: u64) -> Result<(), anyhow::Error> {
     if epoch.as_u64() <= mined_in_epoch {
-        bail!(
+        return Err(BurnNotYetClaimable(format!(
             "The L2 hasn't seen this burn yet. It's at epoch {} and can take the claim from epoch {}.",
             epoch.as_u64(),
             mined_in_epoch.saturating_add(1)
-        );
+        ))
+        .into());
     }
     Ok(())
 }
@@ -902,7 +1048,7 @@ mod tests {
 
         let file = format!("{CLAIM_KEY}-{COMMITMENT}.json");
         let result = |accepted, not_yet| {
-            let r = L2ClaimResult::new(Some(&file), accepted, None, not_yet);
+            let r = L2ClaimResult::new(&Pending::Claim(file.clone()), accepted, None, not_yet);
             (
                 r.kind,
                 r.commitment.unwrap_or_default(),
@@ -920,7 +1066,7 @@ mod tests {
             ("claim", commitment.clone(), false, true)
         );
         assert!(
-            !L2ClaimResult::new(None, false, None, true).not_yet_claimable,
+            !L2ClaimResult::new(&Pending::Send, false, None, true).not_yet_claimable,
             "a send is never a burn claim"
         );
     }
@@ -1143,7 +1289,7 @@ mod tests {
         let file = format!("{CLAIM_KEY}-{COMMITMENT}.json");
         write(dir, &file, PROOF);
         let id = TransactionId::from([1; 32]);
-        track(dir, id, Some(file));
+        track(dir, id, Pending::Claim(file));
 
         let Err(err) = find_claimable(dir, COMMITMENT) else {
             panic!("a burn with a claim pending must not be claimable");
@@ -1203,18 +1349,18 @@ mod tests {
         }
         assert!(load_claims(dir).is_empty());
         for n in 1..=5 {
-            track(dir, id(n), Some(file(n)));
+            track(dir, id(n), Pending::Claim(file(n)));
         }
         // Sends 16 and 17, accepted and rejected.
-        track(dir, id(16), None);
-        track(dir, id(17), None);
-        track(dir, id(9), None);
+        track(dir, id(16), Pending::Send);
+        track(dir, id(17), Pending::Send);
+        track(dir, id(9), Pending::Send);
         untrack(dir, id(9));
 
         let claims = load_claims(dir);
         assert_eq!(claims.len(), 7);
-        assert_eq!(claims.get(&id(3)), Some(&Some(file(3))));
-        assert_eq!(claims.get(&id(16)), Some(&None));
+        assert_eq!(claims.get(&id(3)), Some(&Pending::Claim(file(3))));
+        assert_eq!(claims.get(&id(16)), Some(&Pending::Send));
         let settled = reconcile_claims(dir, |tx| match tx.as_bytes()[0] {
             1 | 16 => Ok(Some(TransactionStatus::Accepted)),
             2 | 17 => Ok(Some(TransactionStatus::Rejected)),
@@ -1275,16 +1421,19 @@ mod tests {
             None::<u64>
         };
         let id = |n: u8| TransactionId::from([n; 32]);
-        track(dir, id(1), Some("a.json".to_string()));
+        track(dir, id(1), Pending::Claim("a.json".to_string()));
         let first = inode();
-        track(dir, id(2), None);
+        track(dir, id(2), Pending::Send);
 
         assert_eq!(files(), [PENDING_CLAIMS_FILE]);
         // Each save is a fresh file renamed into place, never an in-place rewrite.
         assert_ne!(first, inode());
         let claims = load_claims(dir);
-        assert_eq!(claims.get(&id(1)), Some(&Some("a.json".to_string())));
-        assert_eq!(claims.get(&id(2)), Some(&None));
+        assert_eq!(
+            claims.get(&id(1)),
+            Some(&Pending::Claim("a.json".to_string()))
+        );
+        assert_eq!(claims.get(&id(2)), Some(&Pending::Send));
     }
 
     #[test]
@@ -1293,7 +1442,7 @@ mod tests {
         // A wallet that never burned has no proof dir yet.
         let dir = dir.path().join("burn_proofs");
         let id = TransactionId::from([7; 32]);
-        track(&dir, id, None);
+        track(&dir, id, Pending::Send);
         let invalid = WalletEvent::TransactionInvalid(
             tari_ootle_wallet_sdk::models::TransactionInvalidEvent {
                 transaction_id: id,
@@ -1307,6 +1456,86 @@ mod tests {
         assert_eq!((result.kind, result.accepted), ("send", false));
         assert!(result.reason.is_some());
         assert!(track_claim(&dir, &invalid).is_none(), "reported once");
+    }
+
+    #[test]
+    fn pending_claims_saved_before_conversions_still_load() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let dir = dir.path();
+        let id = |n: u8| TransactionId::from([n; 32]);
+        // The file as the previous version wrote it: a claim's proof file, or null for a send.
+        let old: HashMap<TransactionId, Option<String>> =
+            HashMap::from([(id(1), Some("a.json".to_string())), (id(2), None)]);
+        write(
+            dir,
+            PENDING_CLAIMS_FILE,
+            &serde_json::to_string(&old).expect("old format"),
+        );
+
+        let claims = load_claims(dir);
+        assert_eq!(claims.len(), 2);
+        assert_eq!(
+            claims.get(&id(1)),
+            Some(&Pending::Claim("a.json".to_string()))
+        );
+        assert_eq!(claims.get(&id(2)), Some(&Pending::Send));
+    }
+
+    #[test]
+    fn conversions_are_saved_and_report_as_what_they_are() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let dir = dir.path();
+        let id = |n: u8| TransactionId::from([n; 32]);
+        let shield = Pending::Conversion {
+            conversion: Conversion::Shield,
+        };
+        let unshield = Pending::Conversion {
+            conversion: Conversion::Unshield,
+        };
+        assert_eq!(
+            serde_json::to_value(&shield).expect("serializes"),
+            serde_json::json!({ "conversion": "shield" })
+        );
+        track(dir, id(1), shield.clone());
+        track(dir, id(2), unshield.clone());
+        track(dir, id(3), Pending::Send);
+        let claims = load_claims(dir);
+        assert_eq!(claims.get(&id(1)), Some(&shield));
+        assert_eq!(claims.get(&id(2)), Some(&unshield));
+        assert_eq!(claims.get(&id(3)), Some(&Pending::Send));
+
+        let invalid = WalletEvent::TransactionInvalid(
+            tari_ootle_wallet_sdk::models::TransactionInvalidEvent {
+                transaction_id: id(1),
+                status: TransactionStatus::InvalidTransaction,
+                finalize: None,
+                final_fee: None,
+            },
+        );
+        let rejected = track_claim(dir, &invalid).expect("tracked shield");
+        assert_eq!((rejected.kind, rejected.accepted), ("shield", false));
+        assert!(rejected.commitment.is_none());
+        assert!(!rejected.not_yet_claimable);
+
+        let settled = reconcile_claims(dir, |_| Ok(Some(TransactionStatus::Accepted)));
+        let mut kinds: Vec<_> = settled.iter().map(|r| (r.kind, r.accepted)).collect();
+        kinds.sort();
+        assert_eq!(kinds, [("send", true), ("unshield", true)]);
+        assert!(load_claims(dir).is_empty());
+    }
+
+    #[test]
+    fn a_pending_conversion_never_blocks_a_claim() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let dir = dir.path();
+        let file = format!("{CLAIM_KEY}-{COMMITMENT}.json");
+        write(dir, &file, PROOF);
+        let conversion = Pending::Conversion {
+            conversion: Conversion::Unshield,
+        };
+        track(dir, TransactionId::from([1; 32]), conversion);
+        track(dir, TransactionId::from([2; 32]), Pending::Send);
+        assert!(find_claimable(dir, COMMITMENT).is_ok());
     }
 
     #[test]
@@ -1384,7 +1613,7 @@ mod tests {
             message: format!("At instruction #0: Duplicate substate tombstone_{COMMITMENT}"),
         };
         let id = TransactionId::from([9; 32]);
-        track(dir, id, Some(file.clone()));
+        track(dir, id, Pending::Claim(file.clone()));
         let finalized = WalletEvent::TransactionFinalized(
             tari_ootle_wallet_sdk::models::TransactionFinalizedEvent {
                 transaction_id: id,
@@ -1400,5 +1629,158 @@ mod tests {
         assert!(!res.accepted);
         assert!(dir.join(&file).is_file());
         assert!(!dir.join(CLAIMED_DIR).join(&file).exists());
+    }
+
+    #[test]
+    fn auto_claim_selects_ready_own_burns_and_retries() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let store_dir = dir.path().join("store");
+        let proofs_dir = dir.path().join("proofs");
+        let url = url::Url::parse("http://127.0.0.1:1").expect("url");
+        let mut sdk =
+            super::super::open_sdk(&store_dir, Network::Esmeralda, vec![url], "test").expect("sdk");
+        sdk.initialize_cipher_seed(CipherSeedRestore::CreateNewIfRequired)
+            .expect("seed");
+        let default_key = hex::encode(
+            sdk.key_manager_api()
+                .derive_account_key_pair(0)
+                .expect("key")
+                .public_key
+                .as_bytes(),
+        );
+
+        let own_commitment = "11".repeat(32);
+        let foreign_commitment = "22".repeat(32);
+        let waiting_commitment = "33".repeat(32);
+        let abandoned_commitment = "44".repeat(32);
+        let proof_for = |commitment: &str, key: &str, epoch: u64| {
+            let mut json: serde_json::Value = serde_json::from_str(PROOF).expect("json");
+            json["claim_proof"]["output_proof"]["output"]["commitment"] = commitment.into();
+            json["claim_proof"]["burn_public_key"] = key.into();
+            json["mined_in_epoch"] = epoch.into();
+            json.to_string()
+        };
+        let own_file = format!("{default_key}-{own_commitment}.json");
+        write(
+            &proofs_dir,
+            &own_file,
+            &proof_for(&own_commitment, &default_key, 3),
+        );
+        write(
+            &proofs_dir,
+            &format!("{CLAIM_KEY}-{foreign_commitment}.json"),
+            &proof_for(&foreign_commitment, CLAIM_KEY, 3),
+        );
+        write(
+            &proofs_dir,
+            &format!("{default_key}-{waiting_commitment}.json"),
+            &proof_for(&waiting_commitment, &default_key, 5),
+        );
+
+        let mut abandoned = L2Burn::pending(abandoned_commitment, default_key.clone(), 1);
+        abandoned.status = "abandoned";
+        let mut burns = list_burns(&proofs_dir, vec![abandoned], &HashMap::new()).expect("burns");
+        mark_foreign(&sdk, &mut burns).expect("mark foreign");
+        let ready = |epoch, height, attempts: &HashMap<String, AutoClaimAttempt>| {
+            ready_for_auto_claim(&sdk, &proofs_dir, &burns, epoch, height, attempts)
+                .expect("ready")
+                .into_iter()
+                .map(|(commitment, ..)| commitment)
+                .collect::<Vec<_>>()
+        };
+
+        let mut attempts = HashMap::new();
+        // Before recovery creates the account, a pre-burn to the default key waits.
+        assert!(ready(4, 100, &attempts).is_empty());
+
+        sdk.accounts_api()
+            .create_next_account(Some("default"), true)
+            .expect("account");
+        // Not before the L2 is past the epoch the burn was mined in.
+        assert!(ready(3, 100, &attempts).is_empty());
+        assert_eq!(ready(4, 100, &attempts), [own_commitment.as_str()]);
+
+        // An in-flight claim in pending_claims.json prevents a duplicate submission.
+        let tx_id = TransactionId::from([5; 32]);
+        track(&proofs_dir, tx_id, Pending::Claim(own_file.clone()));
+        assert!(ready(4, 100, &attempts).is_empty());
+        untrack(&proofs_dir, tx_id);
+
+        // Not yet claimable: waits at the same block and retries on the next.
+        attempts.insert(
+            own_commitment.clone(),
+            after_auto_claim_error(None, 100, true),
+        );
+        record_claim_result(
+            &mut attempts,
+            &L2ClaimResult::new(
+                &Pending::Claim(own_file.clone()),
+                false,
+                Some("not yet".to_string()),
+                true,
+            ),
+        );
+        assert!(ready(4, 100, &attempts).is_empty());
+        assert_eq!(ready(4, 101, &attempts), [own_commitment.as_str()]);
+
+        // A rejection on L2 marks the burn failed so the manual Claim button serves as fallback.
+        record_claim_result(
+            &mut attempts,
+            &L2ClaimResult::new(
+                &Pending::Claim(own_file.clone()),
+                false,
+                Some("bad proof".to_string()),
+                false,
+            ),
+        );
+        assert_eq!(
+            attempts.get(&own_commitment),
+            Some(&AutoClaimAttempt::Failed)
+        );
+        assert!(ready(4, 110, &attempts).is_empty());
+        // The Claim button's lookup ignores auto-claim state, so the failed burn stays claimable by hand.
+        assert_eq!(
+            find_claimable(&proofs_dir, &own_commitment)
+                .expect("manual")
+                .0,
+            own_file
+        );
+        assert_eq!(ready(6, 110, &attempts), [waiting_commitment.as_str()]);
+    }
+
+    #[test]
+    fn auto_claim_errors_retry_until_there_are_too_many() {
+        // The L2 not having the burn yet never counts, however often it happens.
+        assert!(is_not_yet_claimable_error(
+            &ensure_claimable_in(Epoch(3), 3).expect_err("not yet")
+        ));
+        let mut state = None;
+        for _ in 0..2 * MAX_AUTO_CLAIM_ERRORS {
+            state = Some(after_auto_claim_error(state, 100, true));
+        }
+        assert_eq!(
+            state,
+            Some(AutoClaimAttempt::RetryAfterBlock {
+                height: 100,
+                errors: 0
+            })
+        );
+
+        // Anything else retries on later blocks until there have been too many.
+        let mut state = None;
+        for height in 0..u64::from(MAX_AUTO_CLAIM_ERRORS) - 1 {
+            state = Some(after_auto_claim_error(state, height, false));
+            assert_eq!(
+                state,
+                Some(AutoClaimAttempt::RetryAfterBlock {
+                    height,
+                    errors: u8::try_from(height + 1).expect("small"),
+                })
+            );
+        }
+        assert_eq!(
+            after_auto_claim_error(state, 200, false),
+            AutoClaimAttempt::Failed
+        );
     }
 }

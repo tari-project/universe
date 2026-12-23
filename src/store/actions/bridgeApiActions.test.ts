@@ -19,19 +19,27 @@ import {
 import { useConfigBEInMemoryStore } from '../useAppConfigStore';
 import { initialState, useWalletStore } from '../useWalletStore';
 import { bridgeReference, fetchBridgeTransactionsHistory } from './bridgeApiActions';
-import { handleWalletTransactionsFound } from './walletStoreActions';
+import {
+    handleWalletTransactionsFound,
+    hasUnfinishedBridgePayments,
+    refreshUnfinishedBridgeTransactions,
+} from './walletStoreActions';
 
 const PAYMENT_ID = '9b2f4c1e-3a5d-4e6f-8a7b-1c2d3e4f5a6b';
 const COLD_WALLET = 'cold-wallet';
 
-const bridgeRow = (reference: string, tokenAmount = '5000'): UserTransactionDTO => ({
+const bridgeRow = (
+    reference: string,
+    tokenAmount = '5000',
+    status: UserTransactionDTO.status = UserTransactionDTO.status.SUCCESS
+): UserTransactionDTO => ({
     reference,
     tokenAmount,
     amountAfterFee: '4985',
     feeAmount: '15',
     createdAt: '2026-11-10T10:00:00.000Z',
-    transactionHash: '0xmint',
-    status: UserTransactionDTO.status.SUCCESS,
+    transactionHash: status === UserTransactionDTO.status.SUCCESS ? '0xmint' : undefined,
+    status,
     destinationAddress: '0x1',
 });
 
@@ -110,6 +118,22 @@ describe('bridge details on wallet payments (SEC-20)', () => {
         expect(getUserTransactions).not.toHaveBeenCalled();
     });
 
+    it('refetches a known wrap that has not finished', async () => {
+        const reference = await bridgeReference(PAYMENT_ID);
+        useWalletStore.setState({
+            bridge_transactions: [bridgeRow(reference, '5000', UserTransactionDTO.status.PENDING)],
+        });
+        getUserTransactions.mockResolvedValue({ transactions: [bridgeRow(reference, '5000')], total: 1 });
+
+        await handleWalletTransactionsFound([payment(PAYMENT_ID, 5000)]);
+
+        expect(getUserTransactions).toHaveBeenCalledTimes(1);
+        expect(useWalletStore.getState().wallet_transactions[0].bridge_transaction_details).toMatchObject({
+            status: UserTransactionDTO.status.SUCCESS,
+            transactionHash: '0xmint',
+        });
+    });
+
     it('does not hash or wait for wallet events without a payment to the bridge', async () => {
         const digest = vi.spyOn(crypto.subtle, 'digest');
 
@@ -152,5 +176,57 @@ describe('bridge details on wallet payments (SEC-20)', () => {
                 .map((tx) => tx.bridge_transaction_details);
             expect(details).toEqual([undefined, undefined]);
         });
+    });
+});
+
+describe('refreshUnfinishedBridgeTransactions', () => {
+    it('moves a pending wrap to its final status without a wallet event', async () => {
+        const reference = await bridgeReference(PAYMENT_ID);
+        getUserTransactions.mockResolvedValueOnce({
+            transactions: [bridgeRow(reference, '5000', UserTransactionDTO.status.PENDING)],
+            total: 1,
+        });
+        await handleWalletTransactionsFound([payment(PAYMENT_ID, 5000)]);
+        expect(useWalletStore.getState().wallet_transactions[0].bridge_transaction_details?.status).toBe(
+            UserTransactionDTO.status.PENDING
+        );
+        expect(hasUnfinishedBridgePayments()).toBe(true);
+
+        getUserTransactions.mockResolvedValueOnce({ transactions: [bridgeRow(reference, '5000')], total: 1 });
+        await refreshUnfinishedBridgeTransactions();
+
+        expect(useWalletStore.getState().wallet_transactions[0].bridge_transaction_details).toMatchObject({
+            status: UserTransactionDTO.status.SUCCESS,
+            transactionHash: '0xmint',
+        });
+        expect(hasUnfinishedBridgePayments()).toBe(false);
+    });
+
+    it('does not call the backend when every bridge payment is final', async () => {
+        getUserTransactions.mockResolvedValueOnce({
+            transactions: [bridgeRow(await bridgeReference(PAYMENT_ID), '5000')],
+            total: 1,
+        });
+        await handleWalletTransactionsFound([payment(PAYMENT_ID, 5000)]);
+        getUserTransactions.mockClear();
+
+        await refreshUnfinishedBridgeTransactions();
+
+        expect(getUserTransactions).not.toHaveBeenCalled();
+    });
+
+    it('stops waiting on a payment the bridge never lists after a day', async () => {
+        useWalletStore.setState({
+            wallet_transactions: [
+                {
+                    ...payment('not-a-wrap', 5000),
+                    blockchain: { block_height: 1, timestamp: '2026-01-01T00:00:00', confirmations: 3, block_hash: [] },
+                },
+            ],
+        });
+
+        expect(hasUnfinishedBridgePayments()).toBe(false);
+        await refreshUnfinishedBridgeTransactions();
+        expect(getUserTransactions).not.toHaveBeenCalled();
     });
 });
