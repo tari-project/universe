@@ -15,7 +15,7 @@ docker run -it --rm \
   -p 0.0.0.0:2230-2240:1230-1240 \
   -u root \
   --platform linux/arm64 \
-  ubuntu:20.04 bash
+  ubuntu:24.04 bash
 ```
 
 # Install some basic utils
@@ -40,7 +40,7 @@ apt-get install --assume-yes build-essential
 
 ```bash
 apt-get install --no-install-recommends --assume-yes \
-    libwebkit2gtk-4.0-dev \
+    libwebkit2gtk-4.1-dev \
     libappindicator3-dev \
     librsvg2-dev \
     patchelf \
@@ -113,20 +113,12 @@ npm install -g pnpm@latest-11
 pnpm install
 ```
 
-# Build node assets
-
-```bash
-pnpm run build
-```
-
-# Install tauri-cli
-
-```bash
-cargo install tauri-cli@latest
-```
-
 # Build application
 
+`pnpm run tauri` uses the Tauri CLI from the dev dependencies, builds the
+`process-wrapper` sidecar first, and loads `src-tauri/env.$TARI_NETWORK`
+(default esmeralda). Plain `cargo tauri build` skips the sidecar and fails.
+
 ```bash
-cargo tauri build
+TARI_NETWORK=mainnet pnpm run tauri build
 ```

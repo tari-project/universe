@@ -2,7 +2,7 @@
 
 Lots of info collected from - https://github.com/KhronosGroup/OpenCL-Guide/blob/main/chapters/getting_started_windows.md
 
-and `for needed for developing Tauri apps.` - https://v1.tauri.app/v1/guides/getting-started/prerequisites
+and `for needed for developing Tauri apps.` - https://v2.tauri.app/start/prerequisites/
 
 Need to have `winget` installed and working, which requires `App Installer`, not only installed, but updated to the latest version.
 
@@ -305,55 +305,20 @@ dependencies:
 Done in 9.4s
 ```
 
-# Install Cargo tools - tauri-cli
-
-```Pow/universe
-cargo install tauri-cli --version "2.4.0"
-```
-
-sample output:
-
-```
-PS C:\Users\leet\src\universe> cargo install tauri-cli --version "2.4.0"
->>
-    Updating crates.io index
-  Installing tauri-cli v2.4.0
-    Updating crates.io index
-       Fetch [===========>                     ] 48 complete; 1 pending
-```
-
-...
-
-```
-   Compiling os_info v3.8.2
-   Compiling itertools v0.13.0
-   Compiling shared_child v1.0.1
-   Compiling ctrlc v3.4.5
-   Compiling common-path v1.0.0
-    Building [=======================> ] 491/492: cargo-tauri(bin)
-    Finished `release` profile [optimized] target(s) in 13m 14s
-  Installing C:\Users\leet\.cargo\bin\cargo-tauri.exe
-   Installed package `tauri-cli v2.4.0` (executable `cargo-tauri.exe`)
-```
-
-```PowerShell
-cargo tauri --version
-```
-
-sample output:
-
-```
-  tauri-cli 2.4.0
-```
-
 # Build from source for `Tari Universe Alpha`
 
 ```PowerShell
 cd src/universe
-cargo tauri build --bundles none
+pnpm run tauri build --no-bundle
 ```
 
-sample output:
+`pnpm run tauri` uses the Tauri CLI from the dev dependencies (no `cargo install tauri-cli`
+needed) and builds the `process-wrapper` sidecar first. Plain `cargo tauri build` or
+`cargo build` skips the sidecar and fails. Set `$env:TARI_NETWORK="mainnet"` first for a
+mainnet build; the default is esmeralda (testnet).
+
+sample output (from an older version; the app now builds with Tauri 2 and pnpm, and output
+lands in the workspace root `target\`):
 
 ```
 PS C:\Users\leet\src\universe> cargo tauri build --bundles none
@@ -542,7 +507,9 @@ Use the `x64 Native Tools Command Prompt for VS 2022`, that should have been ins
 
 This Command Prompt has environment and/or paths setup for the `Visual Studio Tools`, like cmake, which is needed for `randomx-rs`
 
-sample output while using `x64 Native Tools Command Prompt for VS 2022`:
+From that prompt, `cd` to the repo root and run `pnpm run tauri build --no-bundle` again.
+
+sample output while using `x64 Native Tools Command Prompt for VS 2022` (older version, built with plain cargo):
 
 ```
 **********************************************************************

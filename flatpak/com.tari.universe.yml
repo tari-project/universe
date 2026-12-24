@@ -10,8 +10,8 @@ command: tari-universe
 # ---------------------------------------------------------------------------
 # Sandbox permissions
 #
-# Tari Universe downloads its mining/node sidecars (xmrig, lolMiner, minotari
-# node/wallet, mmproxy, sha-p2pool, tor) at runtime into the per-app cache and
+# Tari Universe downloads its mining/node sidecars (xmrig, lolMiner, tariminer,
+# minotari_node, mmproxy, bridge, tor) at runtime into the per-app cache and
 # executes them. Flatpak does NOT mount the per-app data/cache noexec, so this
 # download-and-run model works inside the sandbox. The permissions below are
 # what those sidecars need:

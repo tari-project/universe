@@ -10,14 +10,12 @@ discovered a vulnerability, privacy issue, exposed data, or other security issue
 infrastructure, we want to hear from you. This policy outlines steps for reporting vulnerabilities to us, what we
 expect, and what you can expect from us.
 
-![hacking_tari](./meta/img/hacker1.webp)
-
 ## Scope
 
 This policy applies to:
 
 - Code implementation as seen in the `tari-project` [GitHub repositories](https://github.com/tari-project). This
-  includes code in the `development` branches and any release branch.
+  includes code in the default branches and any release branch.
 - Written research from Tari Labs which dictates the above-referenced Tari code implementation. This
   includes [Tari RFCs](https://github.com/tari-project/rfcs) and any published academic or journal articles.
 - Infrastructure owned, operated, or maintained by Tari Labs. This includes websites and public-facing applications.
@@ -77,7 +75,7 @@ When disclosing a security issue, we ask that you:
   between this policy and any other applicable terms, the terms of this policy will prevail;
 - Report any vulnerability you’ve discovered promptly and in good faith;
 - Avoid violating the privacy of others, disrupting our systems, destroying data, and/or harming user experience;
-- Use only the [Official Channels](#official-channels) to discuss vulnerability information with us;
+- Use only the [official channel](#disclosure) to discuss vulnerability information with us;
 - Provide us a reasonable amount of time (**at least 60 days** from the initial report) to resolve the issue before you
   disclose it publicly;
 - Perform testing only on in-scope systems, and respect systems and activities which are [Out of Scope](#out-of-scope);

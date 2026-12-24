@@ -65,10 +65,18 @@ brew install git node cmake protobuf openssl pnpm
 
 ```bash
 sudo apt-get update
-sudo apt-get install -y git nodejs npm build-essential \
+sudo apt-get install -y git build-essential \
     libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
     patchelf libprotobuf-dev protobuf-compiler libssl-dev \
     pkg-config cmake
+```
+
+The `nodejs` package in Ubuntu/Debian is too old (pnpm needs Node.js 22.13 or
+newer). Install the current LTS from [nodejs.org](https://nodejs.org/) or with
+a version manager such as `nvm`, then install pnpm:
+
+```bash
+npm install -g pnpm
 ```
 
 #### Windows
@@ -76,8 +84,9 @@ sudo apt-get install -y git nodejs npm build-essential \
 Install Visual Studio Build Tools 2022 with C++ workload, then:
 
 ```powershell
-# Install dependencies via chocolatey or vcpkg
-choco install git nodejs protoc
+# Strawberry Perl is needed to build the vendored OpenSSL
+choco install git nodejs-lts protoc strawberryperl
+npm install -g pnpm
 ```
 
 ### Install Rust
@@ -85,12 +94,6 @@ choco install git nodejs protoc
 ```bash
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 source ~/.cargo/env
-```
-
-### Install Tauri CLI
-
-```bash
-cargo install tauri-cli --locked
 ```
 
 ### Build
@@ -102,18 +105,20 @@ pnpm install
 pnpm run tauri build
 ```
 
+The Tauri CLI comes from the project's dev dependencies, so you don't need
+`cargo install tauri-cli`.
+
 By default the build targets **testnet** (esmeralda), and the resulting app
-can't mine on mainnet. To build for mainnet, set both `TARI_NETWORK` and
-`TARI_TARGET_NETWORK`. `TARI_NETWORK` selects the app config
-(`src-tauri/env.mainnet`), and `TARI_TARGET_NETWORK` sets the network the Tari
-crates are compiled for. Setting only one gives you a build that doesn't work:
+can't mine on mainnet. To build for mainnet, set `TARI_NETWORK=mainnet`.
+`pnpm run tauri` loads `src-tauri/env.$TARI_NETWORK`, which also sets
+`TARI_TARGET_NETWORK` for the Tari crates:
 
 ```bash
 # Linux / macOS
-TARI_NETWORK=mainnet TARI_TARGET_NETWORK=mainnet pnpm run tauri build
+TARI_NETWORK=mainnet pnpm run tauri build
 
 # Windows (PowerShell)
-$env:TARI_NETWORK="mainnet"; $env:TARI_TARGET_NETWORK="mainnet"; pnpm run tauri build
+$env:TARI_NETWORK="mainnet"; pnpm run tauri build
 ```
 
 ### Output
@@ -170,11 +175,16 @@ Most linting issues can be auto-fixed by your IDE or the lint commands above.
 
 ## Configuration
 
-Configuration files are stored at:
+Configuration files are stored per network under
+`<config dir>/<folder id>/app_configs/<network>/`, where the config dir is:
 
-- **Linux**: `~/.config/tari-universe/`
-- **Windows**: `%APPDATA%\tari-universe\`
-- **macOS**: `~/Library/Application Support/tari-universe/`
+- **Linux**: `~/.config/`
+- **Windows**: `%APPDATA%\`
+- **macOS**: `~/Library/Application Support/`
+
+The folder id is `com.tari.universe` for official releases and
+`com.tari.universe.beta` for beta builds. Builds from source use
+`com.tari.universe.alpha`, so they never touch a release install's data.
 
 MCP bearer tokens in `config_mcp.json` are encrypted with a random key held in
 the credential store (the OS keyring/keychain on desktop). The configuration
