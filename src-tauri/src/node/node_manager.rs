@@ -215,6 +215,7 @@ impl NodeManager {
         }
 
         let node_type = self.get_node_type().await;
+        self.wait_ready().await?;
         start_status_forwarding_thread(
             self.clone(),
             self.base_node_watch_tx.clone(),
@@ -223,7 +224,6 @@ impl NodeManager {
             shutdown_signal.clone(),
         )
         .await?;
-        self.wait_ready().await?;
         if matches!(node_type, NodeType::RemoteUntilLocal) {
             self.switch_to_local_when_synced(shutdown_signal).await?;
         }
@@ -688,11 +688,16 @@ where
 async fn stop_watcher_on_error<T>(
     node_watcher: &Arc<RwLock<Option<ProcessWatcher<T>>>>,
     error: anyhow::Error,
+    shutdown: &mut ShutdownSignal,
 ) -> Result<(), NodeManagerError>
 where
     T: ProcessAdapter + Send + Sync + 'static,
 {
-    let mut watcher_guard = node_watcher.write().await;
+    let mut watcher_guard = select! {
+        biased;
+        _ = shutdown.wait() => return Ok(()),
+        guard = node_watcher.write() => guard,
+    };
     if let Some(watcher_ref) = watcher_guard.as_mut() {
         let exit_code = watcher_ref.stop().await?;
         if exit_code != 0 {
@@ -702,29 +707,32 @@ where
     Err(NodeManagerError::UnknownError(error))
 }
 
-async fn wait_ready_for_node_process<T>(
+async fn ensure_node_watcher_running<T>(
     node_watcher: &Arc<RwLock<Option<ProcessWatcher<T>>>>,
+    shutdown: &mut ShutdownSignal,
 ) -> Result<(), NodeManagerError>
 where
     T: ProcessAdapter + Send + Sync + 'static,
 {
-    let mut watcher = node_watcher.write().await;
-    if let Some(watcher_ref) = watcher.as_mut() {
-        match watcher_ref.wait_ready().await {
-            Ok(_) => Ok(()),
-            Err(e) => {
-                let exit_code = watcher_ref.stop().await?;
-                if exit_code != 0 {
-                    return Err(NodeManagerError::ExitCode(exit_code));
-                }
-                Err(NodeManagerError::UnknownError(e))
-            }
-        }
-    } else {
-        Err(NodeManagerError::UnknownError(anyhow::Error::msg(
-            "Node watcher not defined",
-        )))
+    let mut watcher = select! {
+        biased;
+        _ = shutdown.wait() => return Ok(()),
+        guard = node_watcher.write() => guard,
+    };
+    if shutdown.is_triggered() {
+        return Ok(());
     }
+    let watcher = watcher
+        .as_mut()
+        .ok_or_else(|| anyhow::anyhow!("Node watcher not defined"))?;
+    if let Err(error) = watcher.ensure_running() {
+        let exit_code = watcher.stop().await?;
+        if exit_code != 0 {
+            return Err(NodeManagerError::ExitCode(exit_code));
+        }
+        return Err(error.into());
+    }
+    Ok(())
 }
 
 pub async fn start_status_forwarding_thread(
@@ -802,20 +810,53 @@ where
     T: NodeAdapter + ProcessAdapter + Send + Sync + 'static,
 {
     let shutdown_signal = TasksTrackers::current().node_phase.get_signal().await;
+    ensure_node_identity_reachable_with_shutdown(node_watcher, node_type, shutdown_signal).await
+}
+
+async fn ensure_node_identity_reachable_with_shutdown<T>(
+    node_watcher: &Arc<RwLock<Option<ProcessWatcher<T>>>>,
+    node_type: &str,
+    mut shutdown_signal: ShutdownSignal,
+) -> Result<(), NodeManagerError>
+where
+    T: NodeAdapter + ProcessAdapter + Send + Sync + 'static,
+{
     let mut retries = 0;
 
     while !shutdown_signal.is_triggered() {
-        if let Some(service) = {
-            let watcher_guard = node_watcher.read().await;
+        ensure_node_watcher_running(node_watcher, &mut shutdown_signal).await?;
+        if shutdown_signal.is_triggered() {
+            return Ok(());
+        }
+        if let Some((service, timeout)) = {
+            let watcher_guard = select! {
+                biased;
+                _ = shutdown_signal.wait() => return Ok(()),
+                guard = node_watcher.read() => guard,
+            };
             watcher_guard
                 .as_ref()
-                .and_then(|watcher| watcher.adapter.get_service())
+                .and_then(|watcher| Some((watcher.adapter.get_service()?, watcher.health_timeout)))
         } {
-            wait_ready_for_node_process(node_watcher).await?;
-            match service.get_identity().await {
+            // Cover the response body too, even if the peer sent headers promptly.
+            let identity = tokio::time::timeout(timeout, service.get_identity());
+            tokio::pin!(identity);
+            let result = loop {
+                tokio::select! {
+                    biased;
+                    _ = shutdown_signal.wait() => return Ok(()),
+                    result = &mut identity => break result.unwrap_or_else(|err| Err(err.into())),
+                    _ = tokio::time::sleep(Duration::from_millis(100)) => {
+                        ensure_node_watcher_running(node_watcher, &mut shutdown_signal).await?;
+                    }
+                }
+            };
+            if shutdown_signal.is_triggered() {
+                return Ok(());
+            }
+            match result {
                 Ok(_) => {
-                    wait_ready_for_node_process(node_watcher).await?;
-                    return Ok(());
+                    return ensure_node_watcher_running(node_watcher, &mut shutdown_signal).await;
                 }
                 Err(err) => {
                     // NODE: Temporary solution to process payrefs in TU v1.2.9
@@ -824,7 +865,8 @@ where
                             target: LOG_TARGET_APP_LOGIC,
                             "Max retries exceeded for {node_type} node identity readiness. Stopping watcher. Error: {err}"
                         );
-                        return stop_watcher_on_error(node_watcher, err).await;
+                        return stop_watcher_on_error(node_watcher, err, &mut shutdown_signal)
+                            .await;
                     }
                     warn!(
                         target: LOG_TARGET_APP_LOGIC,
@@ -834,14 +876,19 @@ where
                 }
             }
         } else {
-            error!(
-                target: LOG_TARGET_APP_LOGIC,
-                "{node_type} node service is unavailable - ensure_node_identity_reachable skipped"
-            );
-            break;
+            return stop_watcher_on_error(
+                node_watcher,
+                anyhow::anyhow!("{node_type} node service is unavailable"),
+                &mut shutdown_signal,
+            )
+            .await;
         }
 
-        tokio::time::sleep(Duration::from_secs(1)).await;
+        tokio::select! {
+            biased;
+            _ = shutdown_signal.wait() => return Ok(()),
+            _ = tokio::time::sleep(Duration::from_secs(1)) => {}
+        }
     }
 
     Ok(())
@@ -927,6 +974,121 @@ async fn switch_to_local(node_manager: NodeManager, node_type: Arc<RwLock<NodeTy
 mod tests {
     use super::*;
     use tari_transaction_components::consensus::ConsensusManager;
+
+    fn remote_watcher() -> ProcessWatcher<RemoteNodeAdapter> {
+        let (status, _) = watch::channel(BaseNodeStatus::default());
+        let (stats, _) = watch::channel(ProcessWatcherStats::default());
+        let consensus = ConsensusManager::builder(Network::get_current()).build();
+        ProcessWatcher::new(RemoteNodeAdapter::new(status, consensus), stats)
+    }
+
+    #[tokio::test]
+    async fn test_readiness_missing_node_service_returns_error() {
+        let mut watcher = remote_watcher();
+        watcher.set_test_task(tokio::spawn(async { Ok(0) }));
+        let watcher = Arc::new(RwLock::new(Some(watcher)));
+        let shutdown = tari_shutdown::Shutdown::new();
+        let error =
+            ensure_node_identity_reachable_with_shutdown(&watcher, "Remote", shutdown.to_signal())
+                .await
+                .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("Remote node service is unavailable")
+        );
+        assert!(!watcher.read().await.as_ref().unwrap().is_running());
+    }
+
+    #[tokio::test]
+    async fn test_readiness_node_shutdown_succeeds_without_watcher() {
+        let watcher: Arc<RwLock<Option<ProcessWatcher<RemoteNodeAdapter>>>> =
+            Arc::new(RwLock::new(None));
+        let shutdown = tari_shutdown::Shutdown::new();
+        shutdown.trigger();
+        assert!(
+            ensure_node_identity_reachable_with_shutdown(&watcher, "Remote", shutdown.to_signal())
+                .await
+                .is_ok()
+        );
+    }
+
+    #[tokio::test]
+    async fn test_readiness_node_shutdown_while_waiting_for_watcher_lock_succeeds() {
+        let watcher: Arc<RwLock<Option<ProcessWatcher<RemoteNodeAdapter>>>> =
+            Arc::new(RwLock::new(None));
+        let shutdown = tari_shutdown::Shutdown::new();
+        let lock = watcher.write().await;
+        let waiting =
+            ensure_node_identity_reachable_with_shutdown(&watcher, "Remote", shutdown.to_signal());
+        tokio::pin!(waiting);
+        assert!(futures_util::poll!(&mut waiting).is_pending());
+        shutdown.trigger();
+        let result = tokio::time::timeout(Duration::from_secs(1), waiting)
+            .await
+            .expect("shutdown must not wait for the watcher lock");
+        drop(lock);
+        assert!(result.is_ok());
+    }
+
+    #[tokio::test]
+    async fn test_readiness_node_exit_during_identity_rpc_preserves_exit_code() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move {
+            let (_stream, _) = listener.accept().await.unwrap();
+            std::future::pending::<()>().await;
+        });
+        let mut watcher = remote_watcher();
+        watcher.adapter.grpc_address = Some(("http://127.0.0.1".into(), port));
+        watcher.set_test_task(tokio::spawn(async {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            Ok(114)
+        }));
+        let watcher = Arc::new(RwLock::new(Some(watcher)));
+        let shutdown = tari_shutdown::Shutdown::new();
+        let result = tokio::time::timeout(
+            Duration::from_secs(2),
+            ensure_node_identity_reachable_with_shutdown(&watcher, "Remote", shutdown.to_signal()),
+        )
+        .await
+        .unwrap();
+        assert!(matches!(result, Err(NodeManagerError::ExitCode(114))));
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn test_readiness_node_identity_rpc_retries_silent_peer_and_succeeds() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let app = axum08::Router::new().fallback(|| async {
+            // gRPC frame containing protobuf field 1, the 32-byte identity public key.
+            let mut identity = vec![0, 0, 0, 0, 34, 10, 32];
+            identity.extend_from_slice(&[0; 32]);
+            (
+                [("content-type", "application/grpc"), ("grpc-status", "0")],
+                identity,
+            )
+        });
+        let server = tokio::spawn(async move {
+            let (_silent, _) = listener.accept().await.unwrap();
+            axum08::serve(listener, app).await.unwrap()
+        });
+        let mut watcher = remote_watcher();
+        watcher.adapter.grpc_address = Some(("http://127.0.0.1".into(), port));
+        watcher.health_timeout = Duration::from_millis(500);
+        watcher.set_test_task(tokio::spawn(std::future::pending()));
+        let watcher = Arc::new(RwLock::new(Some(watcher)));
+        let shutdown = tari_shutdown::Shutdown::new();
+        let result = tokio::time::timeout(
+            Duration::from_secs(4),
+            ensure_node_identity_reachable_with_shutdown(&watcher, "Remote", shutdown.to_signal()),
+        )
+        .await
+        .unwrap();
+        assert!(result.is_ok(), "{result:?}");
+        server.abort();
+    }
 
     #[test]
     fn test_restarts_on_tor_restart_only_for_running_local_node_over_external_tor() {

@@ -236,7 +236,7 @@ impl SetupPhaseImpl for NodeSetupPhase {
         }
 
         progress_stepper.complete_step(SetupStep::StartingNode, || async {
-            for _i in 0..2 {
+            retry_node_setup(|| async {
                 let tor_restarts = state.tor_manager.restart_watch().0.borrow().num_restarts;
                 self.tor_restarts_at_node_start.store(tor_restarts, Ordering::SeqCst);
                 // A failed Tor may still report a port and cookie path; never hand them to a TCP node.
@@ -248,44 +248,26 @@ impl SetupPhaseImpl for NodeSetupPhase {
                 } else {
                     (None, None)
                 };
-                match
-                    state.node_manager.ensure_started(
-                        node_data_dir.clone(),
-                        config_dir.clone(),
-                        log_dir.clone(),
-                        use_tor,
-                        tor_control_port,
-                        tor_cookie_path,
-                        Some(app_configuration.base_node_grpc_address.clone())
-                    ).await
-                {
-                    Ok(_) => {
-                        EventsManager::handle_node_type_update(&self.app_handle).await;
-                        break;
-                    }
-                    Err(e) => {
-                        if let NodeManagerError::ExitCode(code) = e {
-                            if STOP_ON_ERROR_CODES.contains(&code) {
-                                warn!(target: LOG_TARGET_APP_LOGIC, "Node data or config is corrupt or needs a restart, deleting and trying again.");
-                                state.node_manager.clean_data_folder(&node_data_dir).await?;
-                                // The wallet db can hold the only proof of a burn that is broadcast but not mined.
-                                match MinotariWalletManager::ensure_no_pending_burns() {
-                                    Ok(()) => crate::wallet::clean_wallet_data_folders(&data_dir).await?,
-                                    Err(e) => warn!(target: LOG_TARGET_APP_LOGIC, "Keeping the wallet data folder: {e}"),
-                                }
-                            }
-                            continue;
-                        }
-                        if let NodeManagerError::UnknownError(error) = e {
-                            warn!(target: LOG_TARGET_APP_LOGIC, "NodeManagerError::UnknownError({error:?}) needs a restart.");
-                            continue;
-                        }
-                        error!(target: LOG_TARGET_APP_LOGIC, "Could not start node manager after restart: {e:?} | Exiting the app");
-                        self.app_handle.exit(-1);
-                        return Err(e.into());
-                    }
+                Ok(state.node_manager.ensure_started(
+                    node_data_dir.clone(),
+                    config_dir.clone(),
+                    log_dir.clone(),
+                    use_tor,
+                    tor_control_port,
+                    tor_cookie_path,
+                    Some(app_configuration.base_node_grpc_address.clone())
+                ).await)
+            }, async {
+                warn!(target: LOG_TARGET_APP_LOGIC, "Node data or config is corrupt or needs a restart, deleting and trying again.");
+                state.node_manager.clean_data_folder(&node_data_dir).await?;
+                // The wallet db can hold the only proof of a burn that is broadcast but not mined.
+                match MinotariWalletManager::ensure_no_pending_burns() {
+                    Ok(()) => crate::wallet::clean_wallet_data_folders(&data_dir).await?,
+                    Err(e) => warn!(target: LOG_TARGET_APP_LOGIC, "Keeping the wallet data folder: {e}"),
                 }
-            }
+                Ok(())
+            }).await?;
+            EventsManager::handle_node_type_update(&self.app_handle).await;
             Ok(())
         }).await?;
 
@@ -450,6 +432,25 @@ impl SetupPhaseImpl for NodeSetupPhase {
     }
 }
 
+async fn retry_node_setup<Start>(
+    mut start: impl FnMut() -> Start,
+    cleanup: impl std::future::Future<Output = Result<(), Error>>,
+) -> Result<(), Error>
+where
+    Start: std::future::Future<Output = Result<Result<(), NodeManagerError>, Error>>,
+{
+    match start().await? {
+        Ok(()) => return Ok(()),
+        Err(NodeManagerError::ExitCode(code)) if STOP_ON_ERROR_CODES.contains(&code) => {
+            cleanup.await?
+        }
+        Err(error) => {
+            warn!(target: LOG_TARGET_APP_LOGIC, "Restarting node after startup failed: {error}")
+        }
+    }
+    start().await?.map_err(Into::into)
+}
+
 /// Tari reads the Tor control cookie once at startup, so after the Tor watcher restarts Tor (new
 /// cookie, possibly new port) the node's onion service silently dies. Restart the node with the
 /// current values once the new Tor is ready (tari-project/universe#3555).
@@ -535,4 +536,77 @@ async fn wait_node_synced_with_progress(app_handle: tauri::AppHandle) -> Result<
     let _unused = progress_handle.await;
 
     Ok(())
+}
+
+#[cfg(test)]
+mod readiness_tests {
+    use super::*;
+    use std::future::ready;
+
+    #[tokio::test]
+    async fn test_readiness_exhausted_node_setup_retries_returns_final_error() {
+        let mut attempts = 0;
+        let result = retry_node_setup(
+            || {
+                attempts += 1;
+                ready(Ok(Err(NodeManagerError::UnknownError(anyhow::anyhow!(
+                    "attempt {attempts}"
+                )))))
+            },
+            async { panic!("unexpected cleanup") },
+        )
+        .await;
+        assert_eq!(attempts, 2);
+        assert_eq!(
+            result.unwrap_err().to_string(),
+            "Node failed with an unknown error: attempt 2"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_readiness_final_exit_code_does_not_trigger_cleanup() {
+        let mut errors = [
+            NodeManagerError::ExitCode(1),
+            NodeManagerError::ExitCode(114),
+        ]
+        .into_iter();
+        let result = retry_node_setup(|| ready(Ok(Err(errors.next().unwrap()))), async {
+            panic!("no retry left for cleanup")
+        })
+        .await;
+        assert!(matches!(
+            result.unwrap_err().downcast::<NodeManagerError>(),
+            Ok(NodeManagerError::ExitCode(114))
+        ));
+    }
+
+    #[tokio::test]
+    async fn test_readiness_node_setup_cleanup_error_does_not_retry() {
+        let mut attempts = 0;
+        let result = retry_node_setup(
+            || {
+                attempts += 1;
+                ready(Ok(Err(NodeManagerError::ExitCode(114))))
+            },
+            async { Err(anyhow::anyhow!("cleanup failed")) },
+        )
+        .await;
+        assert_eq!(attempts, 1);
+        assert_eq!(result.unwrap_err().to_string(), "cleanup failed");
+    }
+
+    #[tokio::test]
+    async fn test_readiness_node_setup_success_does_not_retry() {
+        let mut attempts = 0;
+        retry_node_setup(
+            || {
+                attempts += 1;
+                ready(Ok(Ok(())))
+            },
+            async { panic!("unexpected cleanup") },
+        )
+        .await
+        .unwrap();
+        assert_eq!(attempts, 1);
+    }
 }

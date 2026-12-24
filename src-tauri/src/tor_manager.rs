@@ -20,7 +20,7 @@
 // WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE
 // USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-use crate::process_adapter::ProcessAdapter;
+use crate::process_adapter::{HealthStatus, ProcessAdapter};
 use crate::process_stats_collector::ProcessStatsCollectorBuilder;
 use crate::process_watcher::{ProcessWatcher, ProcessWatcherStats};
 use crate::tasks_tracker::TasksTrackers;
@@ -104,55 +104,47 @@ impl TorManager {
     }
 
     pub async fn wait_ready(&self) -> Result<(), anyhow::Error> {
-        let process_watcher = self.watcher.read().await;
-        match process_watcher.wait_ready().await {
-            Ok(_) => {
-                drop(process_watcher);
-            }
-            Err(e) => {
-                drop(process_watcher);
-                let mut write_lock = self.watcher.write().await;
-                let _exit_code = write_lock.stop().await?;
+        let shutdown = TasksTrackers::current().node_phase.get_signal().await;
+        self.wait_ready_with_shutdown(shutdown).await
+    }
 
-                return Err(e);
-            }
-        }
-
-        // Ensure node is fully bootstrapped
-        let mut shutdown_signal = TasksTrackers::current().node_phase.get_signal().await;
-        let mut tor_status_watch_rx = self.status_watch_rx.clone();
-
-        // One fixed deadline for the whole wait. A plain sleep() recreated each
-        // iteration would restart on every status update (Tor emits one roughly
-        // every poll), so the timeout would never actually fire while Tor keeps
-        // reporting progress. sleep_until keeps pointing at the same instant.
+    async fn wait_ready_with_shutdown(
+        &self,
+        mut shutdown: tari_shutdown::ShutdownSignal,
+    ) -> Result<(), anyhow::Error> {
         let deadline = tokio::time::Instant::now() + Duration::from_secs(STARTUP_TIMEOUT);
-
         loop {
-            tokio::select! {
-                _ = tokio::time::sleep_until(deadline) => {
-                    let err_msg = format!("Waiting for Tor to be ready timed out after {STARTUP_TIMEOUT}");
-                    log::error!(target: LOG_TARGET_STATUSES, "{err_msg}");
-                    if let Err(e) = self.watcher.write().await.stop().await {
+            {
+                let mut watcher = tokio::select! {
+                    biased;
+                    _ = shutdown.wait() => return Ok(()),
+                    watcher = self.watcher.write() => watcher,
+                };
+                if shutdown.is_triggered() {
+                    return Ok(());
+                }
+                // Lock contention can carry us past the deadline even after a short sleep.
+                if tokio::time::Instant::now() >= deadline {
+                    if let Err(e) = watcher.stop().await {
                         log::warn!(target: LOG_TARGET_STATUSES, "Failed to stop Tor after the startup timeout: {e}");
                     }
-                    return Err(anyhow!(err_msg))
+                    return Err(anyhow!(
+                        "Waiting for Tor to be ready timed out after {STARTUP_TIMEOUT}"
+                    ));
                 }
-                _ = tor_status_watch_rx.changed() => {
-                    let tor_status = *tor_status_watch_rx.borrow();
-                    log::info!(target: LOG_TARGET_STATUSES, "Waiting for Tor bootstrap: {}%", tor_status.bootstrap_phase);
-                    if is_ready(tor_status) {
-                        break;
-                    }
+                if watcher.running_health().await? == Some(HealthStatus::Healthy)
+                    && is_ready(*self.status_watch_rx.borrow())
+                {
+                    return Ok(());
                 }
-                _ = shutdown_signal.wait() => {
-                    log::warn!(target: LOG_TARGET_STATUSES, "Shutdown signal received, stopping wait_ready for Tor");
-                    break;
-                }
-            };
+            }
+            tokio::select! {
+                biased;
+                _ = shutdown.wait() => return Ok(()),
+                _ = tokio::time::sleep_until(deadline) => {}
+                _ = tokio::time::sleep(Duration::from_millis(100)) => {}
+            }
         }
-
-        Ok(())
     }
 
     /// Receivers for [`wait_for_tor_restart_ready`]: the Tor watcher stats (restart count) and
@@ -280,6 +272,90 @@ pub(crate) async fn wait_for_tor_restart_ready(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn test_readiness_missing_tor_watcher_fails_promptly() {
+        let (tx, _) = watch::channel(TorStatus::default());
+        let manager = TorManager::new(tx, &mut ProcessStatsCollectorBuilder::new());
+        let result = tokio::time::timeout(Duration::from_millis(100), manager.wait_ready())
+            .await
+            .expect("missing watcher must fail promptly");
+        assert!(result.is_err());
+    }
+
+    #[tokio::test]
+    async fn test_readiness_tor_shutdown_succeeds_without_watcher() {
+        let (tx, _) = watch::channel(TorStatus::default());
+        let manager = TorManager::new(tx, &mut ProcessStatsCollectorBuilder::new());
+        let shutdown = tari_shutdown::Shutdown::new();
+        shutdown.trigger();
+        manager
+            .wait_ready_with_shutdown(shutdown.to_signal())
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_readiness_tor_requires_current_healthy_and_all_status_flags() {
+        let (status_tx, status_rx) = watch::channel(ready());
+        let (stats_tx, stats_rx) = watch::channel(ProcessWatcherStats::default());
+        let mut watcher = ProcessWatcher::new(TorAdapter::new(status_tx.clone()), stats_tx.clone());
+        watcher.set_test_task(tokio::spawn(std::future::pending()));
+        let manager = TorManager {
+            watcher: Arc::new(RwLock::new(watcher)),
+            status_watch_rx: status_rx,
+            stats_watch_rx: stats_rx,
+        };
+        let shutdown = tari_shutdown::Shutdown::new();
+        let assert_waiting = || async {
+            assert!(
+                tokio::time::timeout(
+                    Duration::from_millis(20),
+                    manager.wait_ready_with_shutdown(shutdown.to_signal())
+                )
+                .await
+                .is_err()
+            );
+        };
+        assert_waiting().await;
+        stats_tx.send_modify(|stats| stats.current_health = Some(HealthStatus::Unhealthy));
+        assert_waiting().await;
+        stats_tx.send_modify(|stats| stats.current_health = Some(HealthStatus::Healthy));
+        for status in [
+            TorStatus {
+                circuit_ok: false,
+                ..ready()
+            },
+            TorStatus {
+                network_liveness: false,
+                ..ready()
+            },
+            TorStatus {
+                is_bootstrapped: false,
+                ..ready()
+            },
+        ] {
+            status_tx.send_replace(status);
+            assert_waiting().await;
+        }
+        status_tx.send_replace(ready());
+        manager
+            .wait_ready_with_shutdown(shutdown.to_signal())
+            .await
+            .unwrap();
+        manager
+            .watcher
+            .write()
+            .await
+            .set_test_task(tokio::spawn(async { Ok(1) }));
+        while manager.is_running().await {
+            tokio::task::yield_now().await;
+        }
+        manager
+            .wait_ready_with_shutdown(shutdown.to_signal())
+            .await
+            .unwrap_err();
+    }
 
     const NOT_RESOLVED: Duration = Duration::from_millis(100);
 

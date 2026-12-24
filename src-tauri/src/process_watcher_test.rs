@@ -162,6 +162,7 @@ async fn warning_under_threshold_treated_as_healthy() {
         mut stats,
     ) = setup_test_context().await;
 
+    stats.healthy_since_start = true;
     status_monitor.set_health_status(HealthStatus::Warning);
 
     let mut warning_count = 5u32;
@@ -188,6 +189,8 @@ async fn warning_under_threshold_treated_as_healthy() {
 
     assert!(result.is_none());
     assert_eq!(warning_count, 6);
+    assert!(stats.healthy_since_start);
+    assert_eq!(stats.current_health, Some(HealthStatus::Warning));
     assert_eq!(duration_since_last_healthy, Duration::from_secs(0));
     assert_eq!(stats.num_warnings, 1);
 }
@@ -292,6 +295,7 @@ async fn unhealthy_during_startup_restarts_once_it_was_healthy() {
 
     // The process came up, then wedged well inside its startup window.
     stats.healthy_since_start = true;
+    stats.current_health = Some(HealthStatus::Healthy);
     status_monitor.set_health_status(HealthStatus::Unhealthy);
 
     let mut warning_count = 0u32;
@@ -320,6 +324,7 @@ async fn unhealthy_during_startup_restarts_once_it_was_healthy() {
     assert_eq!(stats.num_restarts, 1);
     // The restarted process gets the full startup grace again.
     assert!(!stats.healthy_since_start);
+    assert_eq!(stats.current_health, None);
 }
 
 #[tokio::test]
@@ -596,6 +601,7 @@ async fn shutdown_signal_prevents_restart() {
     ) = setup_test_context().await;
 
     status_monitor.set_health_status(HealthStatus::Unhealthy);
+    stats.current_health = Some(HealthStatus::Healthy);
     global_shutdown.trigger();
 
     let mut uptime = Instant::now() - Duration::from_secs(60);
@@ -623,6 +629,7 @@ async fn shutdown_signal_prevents_restart() {
 
     assert!(result.is_none());
     assert_eq!(stats.num_restarts, 0);
+    assert_eq!(stats.current_health, None);
 }
 
 /// A stuck `handle_unhealthy` must not outlive the shutdown that is waiting for this watcher.
