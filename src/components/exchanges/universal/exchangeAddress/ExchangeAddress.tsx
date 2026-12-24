@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { InputArea } from '@app/containers/floating/Settings/sections/wallet/styles';
 import { useCallback, useState } from 'react';
-import { Controller, useForm } from 'react-hook-form';
+import { Controller, useForm, useWatch } from 'react-hook-form';
 import { IconWrapper, ClearIcon, StyledForm, StyledInput, StyledInputWrapper } from './styles';
 import { ClipboardViewer } from '../clipboardViewer/ClipboardViewer';
 import { useTranslation } from 'react-i18next';
@@ -27,13 +27,12 @@ export const ExchangeAddress = ({
     const { t } = useTranslation('exchange');
     const {
         control,
-        watch,
         reset,
         setValue,
         formState: { errors, isValid },
     } = useForm();
     const [showClipboard, setShowClipboard] = useState(false);
-    const address = watch('address');
+    const address = useWatch({ control, name: 'address' });
 
     const { validateAddress } = useValidateTariAddress();
 

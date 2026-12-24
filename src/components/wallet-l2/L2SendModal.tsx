@@ -230,7 +230,7 @@ export default function L2SendModal({ show, account, onClose }: L2SendModalProps
         [status, account, setError, t]
     );
 
-    const values = methods.getValues();
+    const values = useWatch({ control: methods.control });
     const resolvedVisibility = values.visibility ?? 'private';
     const amountMicro = Math.round(Number(values.amount || 0) * 1_000_000);
 

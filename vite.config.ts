@@ -5,9 +5,7 @@ import tsconfigPaths from 'vite-tsconfig-paths';
 import eslintPlugin from '@nabla/vite-plugin-eslint';
 
 const ReactCompilerConfig = {
-    sources: (filename) => {
-        return filename.indexOf('src/App') !== -1;
-    },
+    sources: (filename: string) => filename.includes('/src/') && !/\.(test|spec)\.[jt]sx?$/.test(filename),
 };
 
 const plugins: UserConfig['plugins'] = [

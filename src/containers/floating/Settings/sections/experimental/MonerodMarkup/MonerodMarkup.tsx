@@ -6,7 +6,7 @@ import { IoAddCircleOutline, IoRemoveCircleOutline } from 'react-icons/io5';
 import { Stack } from '@app/components/elements/Stack.tsx';
 import { Button } from '@app/components/elements/buttons/Button.tsx';
 
-import { Controller, useFieldArray, useForm } from 'react-hook-form';
+import { Controller, useFieldArray, useForm, useWatch } from 'react-hook-form';
 import { IconButton } from '@app/components/elements/buttons/IconButton';
 import { AddButtonContainer, NodesSettingsContainer, StyledInput } from './MonerodMarkup.styles';
 
@@ -34,7 +34,6 @@ const MonerodMarkup = () => {
 
     const {
         control,
-        watch,
         handleSubmit,
         formState: { errors },
     } = useForm<FormValues>({
@@ -47,8 +46,8 @@ const MonerodMarkup = () => {
         name: 'monero_nodes',
     });
 
-    const form_use_monero_fail = watch('use_monero_fail');
-    const form_monero_nodes = watch('monero_nodes');
+    const form_use_monero_fail = useWatch({ control, name: 'use_monero_fail' });
+    const form_monero_nodes = useWatch({ control, name: 'monero_nodes' });
 
     const isSaveButtonVisible =
         (form_use_monero_fail !== use_monero_fail ||

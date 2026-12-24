@@ -1,13 +1,16 @@
-import { Controller, useFieldArray, useFormContext } from 'react-hook-form';
+import { Controller, useFieldArray, useFormContext, useWatch } from 'react-hook-form';
 import { Checkbox } from '@app/components/elements/inputs/Checkbox.tsx';
 import { FieldQuestions } from './helpers.ts';
 import { Description, ItemWrapper } from './surveyForm.styles.ts';
 
 export function CheckboxFields() {
-    const { control, setValue, watch } = useFormContext<FieldQuestions>();
+    const { control, setValue } = useFormContext<FieldQuestions>();
     const { fields: checkFields } = useFieldArray({ control, name: 'checkbox' });
-    const watched = watch('checkbox');
-    const noneChecked = watched.every((c) => !c.checked);
+    const noneChecked = useWatch({
+        control,
+        name: 'checkbox',
+        compute: (checkbox) => checkbox.every((c) => !c.checked),
+    });
 
     return checkFields.map((q, i) => {
         const shouldRenderQuestionText = q.questionId !== checkFields[i - 1]?.questionId;

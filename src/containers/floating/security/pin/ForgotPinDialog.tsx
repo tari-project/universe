@@ -8,7 +8,7 @@ import CloseButton from '@app/components/elements/buttons/CloseButton.tsx';
 import { Typography } from '@app/components/elements/Typography.tsx';
 
 import { Header, Heading, Wrapper } from './styles.ts';
-import { FormProvider, useForm } from 'react-hook-form';
+import { FormProvider, useForm, useWatch } from 'react-hook-form';
 
 import { InputArea } from '@app/containers/floating/Settings/sections/wallet/styles.ts';
 import { Edit, splitSeedWordsInput } from '@app/components/wallet/seedwords/components/Edit.tsx';
@@ -33,9 +33,10 @@ export default function ForgotPinDialog() {
 
     const methods = useForm({ defaultValues: EMPTY_FORM });
     const { isValid } = methods.formState;
+    const moneroSeedWordsInput = useWatch({ control: methods.control, name: 'moneroSeedWords' });
     // The Monero credential is enciphered with the forgotten PIN. Without these words recovery
     // replaces the Monero wallet, so the button says so.
-    const replacesMoneroWallet = moneroAddressIsGenerated && !methods.watch('moneroSeedWords').trim();
+    const replacesMoneroWallet = moneroAddressIsGenerated && !moneroSeedWordsInput.trim();
 
     const handleApply = async (data: { seedWords: string; moneroSeedWords: string }) => {
         methods.reset(EMPTY_FORM);

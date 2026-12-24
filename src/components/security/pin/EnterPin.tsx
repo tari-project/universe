@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next';
-import { FormProvider, useForm } from 'react-hook-form';
+import { FormProvider, useForm, useWatch } from 'react-hook-form';
 import { TextButton } from '@app/components/elements/buttons/TextButton.tsx';
 import { CodeInputValues, DEFAULT_PIN_LENGTH, PinInput } from './PinInput.tsx';
 import { CTAWrapper, Wrapper } from './styles.ts';
@@ -18,8 +18,12 @@ export default function EnterPin({ onSubmit }: EnterPinProps) {
         defaultValues: { code: pinArr.map((_) => ({ digit: '' })) },
     });
 
-    const currentDigits = methods.watch('code');
-    const currentCode = currentDigits.map(({ digit }) => digit).join('');
+    // watch() hands back the same mutated array, which the React Compiler would memoize; useWatch re-renders with a fresh string.
+    const currentCode = useWatch({
+        control: methods.control,
+        name: 'code',
+        compute: (code) => code.map(({ digit }) => digit).join(''),
+    });
 
     function handleSubmit(data: CodeInputValues) {
         const codeValue = data.code.map(({ digit }) => digit).join('');

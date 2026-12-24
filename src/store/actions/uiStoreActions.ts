@@ -6,6 +6,7 @@ import {
     setAnimationState,
 } from '@tari-project/tari-tower';
 import { setVisualMode } from './appConfigStoreActions.ts';
+import { withTowerCanvasRestored } from '@app/hooks/app/useTowerCanvasPause.ts';
 
 import { Theme } from '@app/theme/types.ts';
 import { ConnectionStatusPayload } from '@app/types/events-payloads.ts';
@@ -50,7 +51,8 @@ export async function loadAnimation() {
     }
 }
 export async function removeAnimation() {
-    await removeTowerAnimation({ canvasId: TOWER_CANVAS_ID }).then((removed) => {
+    // removeTowerAnimation bails if the canvas id is missing, so un-pause for the whole destroy.
+    await withTowerCanvasRestored(() => removeTowerAnimation({ canvasId: TOWER_CANVAS_ID })).then((removed) => {
         if (removed) {
             // Force garbage collection to clean up WebGL context
             if (window.gc) {

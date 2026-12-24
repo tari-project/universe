@@ -9,6 +9,7 @@ import { useAirdropStore } from '@app/store/useAirdropStore.ts';
 import { useMiningStore } from '@app/store/useMiningStore.ts';
 import { FEATURE_FLAGS } from '@app/store/consts.ts';
 import { Network } from '@app/utils/network.ts';
+import { formatNumber, FormatPreset } from '@app/utils';
 import BurnModal from './BurnModal';
 
 vi.mock('@tauri-apps/api/window', () => ({
@@ -18,9 +19,7 @@ vi.mock('@tauri-apps/plugin-shell', () => ({ open: vi.fn().mockResolvedValue(und
 
 const CLAIM_KEY = 'ab'.repeat(32);
 
-async function burnWith(result: (command: string) => Promise<unknown>) {
-    const invokeMock = vi.mocked(invoke) as unknown as Mock<(command: string) => Promise<unknown>>;
-    invokeMock.mockImplementation(result);
+async function reviewBurn(amountValue: string) {
     render(<BurnModal section="burn" setSection={vi.fn()} claimPublicKey={CLAIM_KEY} />);
 
     // The modal renders in a portal, outside the render container.
@@ -29,11 +28,17 @@ async function burnWith(result: (command: string) => Promise<unknown>) {
         expect(input).not.toBeNull();
         return input;
     })) as HTMLInputElement;
-    fireEvent.change(amount, { target: { value: '2' } });
+    fireEvent.change(amount, { target: { value: amountValue } });
     fireEvent.blur(amount);
     const review = await screen.findByTestId('burn-review-button');
     await vi.waitFor(() => expect(review).not.toBeDisabled());
     fireEvent.click(review);
+}
+
+async function burnWith(result: (command: string) => Promise<unknown>) {
+    const invokeMock = vi.mocked(invoke) as unknown as Mock<(command: string) => Promise<unknown>>;
+    invokeMock.mockImplementation(result);
+    await reviewBurn('2');
     fireEvent.click(await screen.findByTestId('burn-confirm-button'));
     return invokeMock;
 }
@@ -42,6 +47,14 @@ describe('BurnModal', () => {
     beforeEach(() => {
         useMiningStore.setState({ network: undefined });
         useAirdropStore.setState({ features: undefined });
+    });
+
+    it('test_burn_review_shows_the_typed_amount_and_claim_key', async () => {
+        await reviewBurn('7');
+
+        await screen.findByTestId('burn-confirm-button');
+        expect(screen.getByText(formatNumber(7_000_000, FormatPreset.XTM_COMPACT))).toBeInTheDocument();
+        expect(screen.getByText(CLAIM_KEY)).toBeInTheDocument();
     });
 
     it('directs users to burn details for the backup after mining', async () => {
