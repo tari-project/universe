@@ -1,4 +1,4 @@
-import { useEffect, useCallback, useRef } from 'react';
+import { useEffect, useEffectEvent, useCallback, useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { useAirdropStore } from '@app/store';
@@ -6,6 +6,10 @@ import { openTrancheModal } from '@app/store/actions/airdropStoreActions';
 import { handleTrancheRefresh } from '@app/hooks/airdrop/stateHelpers/useAirdropTokensRefresh';
 import { KEY_TRANCHE_STATUS } from './useTrancheStatus';
 import { addToast } from '@app/components/ToastStack/useToastStore';
+
+interface AutomaticRefresh {
+    startedAt: number;
+}
 
 interface TrancheAutoRefreshOptions {
     enabled?: boolean;
@@ -23,31 +27,37 @@ export function useTrancheAutoRefresh({
     const { t } = useTranslation('airdrop', { useSuspense: false });
     const queryClient = useQueryClient();
     const lastAvailableCountRef = useRef<number>(0);
+    const autoRefreshInFlightRef = useRef<AutomaticRefresh | undefined>(undefined);
     const trancheStatus = useAirdropStore((state) => state.trancheStatus);
-    const userDetails = useAirdropStore((state) => state.userDetails);
-    const isLoggedIn = !!userDetails?.user?.id;
-    const refreshDisabled = !enabled || !isLoggedIn;
+    const userId = useAirdropStore((state) => state.userDetails?.user?.id);
 
-    const refreshTranches = useCallback(async () => {
-        try {
-            const success = await handleTrancheRefresh();
-
-            if (success) {
-                // Invalidate React Query cache to trigger re-fetch
+    const refresh = useCallback(
+        async (automatic?: AutomaticRefresh) => {
+            const superseded = () => automatic && autoRefreshInFlightRef.current !== automatic;
+            try {
+                if (!(await handleTrancheRefresh())) {
+                    console.error('Failed to refresh tranche status');
+                    return false;
+                }
+                if (superseded()) return false;
                 await queryClient.invalidateQueries({ queryKey: [KEY_TRANCHE_STATUS] });
-                onRefreshSuccess?.();
+                if (superseded()) return false;
+                const result = onRefreshSuccess?.();
+                if (automatic) await result;
                 return true;
-            } else {
-                console.error('Failed to refresh tranche status');
+            } catch (error) {
+                if (superseded()) return false;
+                const errorObj = error instanceof Error ? error : new Error('Unknown error in TrancheAutoRefresh');
+                const result = onRefreshError?.(errorObj);
+                if (automatic) await result;
+                console.error('Tranche auto-refresh failed');
                 return false;
             }
-        } catch (error) {
-            const errorObj = error instanceof Error ? error : new Error('Unknown error in TrancheAutoRefresh');
-            onRefreshError?.(errorObj);
-            console.error('Tranche auto-refresh failed:', errorObj);
-            return false;
-        }
-    }, [queryClient, onRefreshSuccess, onRefreshError]);
+        },
+        [queryClient, onRefreshSuccess, onRefreshError]
+    );
+
+    const refreshTranches = useCallback(() => refresh(), [refresh]);
 
     useEffect(() => {
         if (!trancheStatus || !notifyOnNewTranches) return;
@@ -73,25 +83,48 @@ export function useTrancheAutoRefresh({
         lastAvailableCountRef.current = currentAvailableCount;
     }, [notifyOnNewTranches, trancheStatus, t]);
 
-    // Refresh on app focus
-    useEffect(() => {
-        if (refreshDisabled) return;
+    const refreshOnReturn = useEffectEvent(refresh);
 
-        const handleFocus = () => refreshTranches();
-        const handleVisibilityChange = () => {
-            if (!document.hidden) {
-                void handleFocus();
-            }
+    useEffect(() => {
+        return () => {
+            autoRefreshInFlightRef.current = undefined;
+        };
+    }, [userId]);
+
+    // Coalesce focus and visibility events from the same return to the app.
+    useEffect(() => {
+        if (!enabled || !userId) return;
+
+        let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+        const scheduleRefresh = () => {
+            if (document.hidden || refreshTimer !== undefined) return;
+            // A stalled request must not block later returns indefinitely. Allow a retry after 30 seconds.
+            const inFlight = autoRefreshInFlightRef.current;
+            if (inFlight && performance.now() - inFlight.startedAt < 30_000) return;
+            refreshTimer = setTimeout(async () => {
+                refreshTimer = undefined;
+                if (document.hidden) return;
+                const request = { startedAt: performance.now() };
+                autoRefreshInFlightRef.current = request;
+                try {
+                    await refreshOnReturn(request);
+                } catch {
+                    console.error('Tranche auto-refresh failed');
+                } finally {
+                    if (autoRefreshInFlightRef.current === request) autoRefreshInFlightRef.current = undefined;
+                }
+            }, 100);
         };
 
-        window.addEventListener('focus', handleFocus);
-        document.addEventListener('visibilitychange', handleVisibilityChange);
+        window.addEventListener('focus', scheduleRefresh);
+        document.addEventListener('visibilitychange', scheduleRefresh);
 
         return () => {
-            window.removeEventListener('focus', handleFocus);
-            document.removeEventListener('visibilitychange', handleVisibilityChange);
+            window.removeEventListener('focus', scheduleRefresh);
+            document.removeEventListener('visibilitychange', scheduleRefresh);
+            clearTimeout(refreshTimer);
         };
-    }, [refreshDisabled, refreshTranches]);
+    }, [enabled, userId]);
 
     return { refreshTranches };
 }

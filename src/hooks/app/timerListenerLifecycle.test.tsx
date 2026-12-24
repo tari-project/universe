@@ -236,49 +236,294 @@ describe('timer and listener lifecycle fixes (#3373)', () => {
         expect(unlistenSecond).toHaveBeenCalledTimes(1);
     });
 
-    it('refreshes tranches once per focus when the claim modal hook is mounted alongside the sidebar hook', async () => {
-        useAirdropStore.setState({
-            userDetails: {
-                user: {
-                    is_bot: false,
-                    twitter_followers: 10,
-                    id: 'user-1',
-                    referral_code: 'REF1',
-                    yat_user_id: 'yat-1',
-                    name: 'Test',
-                    role: 'miner',
-                    image_url: '',
-                    rank: {
-                        gems: 0,
-                        shells: 0,
-                        hammers: 0,
-                        totalScore: 0,
-                        rank: 'Bronze',
-                    },
-                },
-            },
-        });
-
-        const queryClient = new QueryClient();
-        const wrapper = ({ children }: { children: React.ReactNode }) => (
+    describe('tranche automatic refresh', () => {
+        let queryClient: QueryClient;
+        const wrapper = ({ children }: React.PropsWithChildren) => (
             <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
         );
 
-        const first = renderHook(() => useTrancheAutoRefresh({ enabled: true, notifyOnNewTranches: false }), {
-            wrapper,
-        });
-        const second = renderHook(() => useTrancheAutoRefresh({ enabled: false, notifyOnNewTranches: false }), {
-            wrapper,
+        beforeEach(() => {
+            vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+            useAirdropStore.setState({
+                userDetails: {
+                    user: {
+                        is_bot: false,
+                        twitter_followers: 10,
+                        id: 'user-1',
+                        referral_code: 'REF1',
+                        yat_user_id: 'yat-1',
+                        name: 'Test',
+                        role: 'miner',
+                        image_url: '',
+                        rank: {
+                            gems: 0,
+                            shells: 0,
+                            hammers: 0,
+                            totalScore: 0,
+                            rank: 'Bronze',
+                        },
+                    },
+                },
+            });
+
+            queryClient = new QueryClient();
+            vi.spyOn(queryClient, 'invalidateQueries').mockResolvedValue();
         });
 
-        await act(async () => {
-            window.dispatchEvent(new Event('focus'));
-            await Promise.resolve();
+        afterEach(() => void vi.restoreAllMocks());
+
+        const spyOnError = () => vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        function deferred<T>() {
+            let resolve!: (value: T) => void;
+            const promise = new Promise<T>((done) => {
+                resolve = done;
+            });
+            return { promise, resolve };
+        }
+
+        const focus = () => window.dispatchEvent(new Event('focus'));
+        const visible = () => document.dispatchEvent(new Event('visibilitychange'));
+        const dispatchReturn = (visibleFirst = false) => {
+            for (const dispatch of visibleFirst ? [visible, focus] : [focus, visible]) dispatch();
+        };
+        const flushRefresh = () => act(() => vi.advanceTimersByTimeAsync(100));
+        const returnAndFlush = async () => {
+            act(dispatchReturn);
+            await flushRefresh();
+        };
+        const mountRefresh = (enabled = true) =>
+            renderHook((enabled) => useTrancheAutoRefresh({ enabled, notifyOnNewTranches: false }), {
+                wrapper,
+                initialProps: enabled,
+            });
+
+        it.each(['focus-first', 'visible-first'])(
+            'test_return_burst_%s_refreshes_once_and_later_return_refreshes_again',
+            async (order) => {
+                mountRefresh();
+                mountRefresh(false);
+                act(() => dispatchReturn(order === 'visible-first'));
+                expect(mockHandleTrancheRefresh).not.toHaveBeenCalled();
+                await flushRefresh();
+                expect(mockHandleTrancheRefresh).toHaveBeenCalledTimes(1);
+                expect(queryClient.invalidateQueries).toHaveBeenCalledExactlyOnceWith({ queryKey: ['tranche_status'] });
+                await returnAndFlush();
+                expect(mockHandleTrancheRefresh).toHaveBeenCalledTimes(2);
+                expect(queryClient.invalidateQueries).toHaveBeenCalledTimes(2);
+            }
+        );
+
+        it.each(['focus', 'visibilitychange'])('test_single_visible_%s_refreshes_once', async (event) => {
+            mountRefresh();
+            act(event === 'focus' ? focus : visible);
+            await flushRefresh();
+            expect(mockHandleTrancheRefresh).toHaveBeenCalledTimes(1);
         });
 
-        expect(mockHandleTrancheRefresh).toHaveBeenCalledTimes(1);
+        it('keeps a pending refresh when the success callback changes', async () => {
+            const initial = vi.fn();
+            const latest = vi.fn();
+            const hook = renderHook((onRefreshSuccess) => useTrancheAutoRefresh({ onRefreshSuccess }), {
+                wrapper,
+                initialProps: initial,
+            });
+            act(dispatchReturn);
+            hook.rerender(latest);
+            await flushRefresh();
+            expect(initial).not.toHaveBeenCalled();
+            expect(latest).toHaveBeenCalledTimes(1);
+        });
 
-        first.unmount();
-        second.unmount();
+        it('test_hidden_events_start_no_refresh', async () => {
+            mountRefresh();
+            act(dispatchReturn);
+            const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+            await flushRefresh();
+            expect(mockHandleTrancheRefresh).not.toHaveBeenCalled();
+            act(dispatchReturn);
+            hidden.mockReturnValue(false);
+            await flushRefresh();
+            expect(mockHandleTrancheRefresh).not.toHaveBeenCalled();
+        });
+
+        it('keeps bearer tokens from callback errors out of refresh logs', async () => {
+            const error = spyOnError();
+            const onRefreshSuccess = () => {
+                throw new Error('Bearer fixture-secret');
+            };
+            renderHook(() => useTrancheAutoRefresh({ onRefreshSuccess }), { wrapper });
+            await returnAndFlush();
+            expect(error).toHaveBeenCalledExactlyOnceWith('Tranche auto-refresh failed');
+        });
+
+        it('contains rejected automatic callbacks and allows the next refresh', async () => {
+            const log = spyOnError();
+            const failure = new Error('Bearer fixture-secret');
+            const onRefreshSuccess = vi.fn().mockRejectedValueOnce(failure);
+            const onRefreshError = vi.fn().mockRejectedValueOnce(failure);
+            renderHook(() => useTrancheAutoRefresh({ onRefreshSuccess, onRefreshError }), { wrapper });
+            await returnAndFlush();
+            expect(onRefreshError).toHaveBeenCalledExactlyOnceWith(failure);
+            expect(log).toHaveBeenCalledExactlyOnceWith('Tranche auto-refresh failed');
+            await returnAndFlush();
+            expect(onRefreshSuccess).toHaveBeenCalledTimes(2);
+        });
+
+        it('passes explicit refresh errors to the callback without logging secrets', async () => {
+            const log = spyOnError();
+            const failure = new Error('Bearer fixture-secret');
+            const onRefreshError = vi.fn();
+            vi.mocked(queryClient.invalidateQueries).mockRejectedValueOnce(failure);
+            const hook = renderHook(() => useTrancheAutoRefresh({ enabled: false, onRefreshError }), { wrapper });
+            await expect(hook.result.current.refreshTranches()).resolves.toBe(false);
+            expect(onRefreshError).toHaveBeenCalledExactlyOnceWith(failure);
+            expect(log).toHaveBeenCalledExactlyOnceWith('Tranche auto-refresh failed');
+        });
+
+        it('contains a throwing error callback and refreshes on the next return', async () => {
+            spyOnError();
+            const onRefreshError = vi.fn(() => {
+                throw new Error('Bearer fixture-secret');
+            });
+            mockHandleTrancheRefresh.mockRejectedValueOnce(new Error('Refresh failed'));
+            renderHook(() => useTrancheAutoRefresh({ onRefreshError }), { wrapper });
+            await returnAndFlush();
+            expect(onRefreshError).toHaveBeenCalledTimes(1);
+            await returnAndFlush();
+            expect(mockHandleTrancheRefresh).toHaveBeenCalledTimes(2);
+            expect(queryClient.invalidateQueries).toHaveBeenCalledTimes(1);
+        });
+
+        it('retries on the next return after a failed refresh', async () => {
+            const error = spyOnError();
+            mockHandleTrancheRefresh.mockResolvedValueOnce(false);
+            mountRefresh();
+            await returnAndFlush();
+            expect(error).toHaveBeenCalledWith('Failed to refresh tranche status');
+            expect(queryClient.invalidateQueries).not.toHaveBeenCalled();
+            await returnAndFlush();
+            expect(mockHandleTrancheRefresh).toHaveBeenCalledTimes(2);
+            expect(queryClient.invalidateQueries).toHaveBeenCalledTimes(1);
+        });
+
+        it('test_pending_refresh_unmount_clears_timer_and_listeners', async () => {
+            const hook = mountRefresh();
+            const timerCount = vi.getTimerCount();
+            act(dispatchReturn);
+            expect(vi.getTimerCount()).toBe(timerCount + 1);
+            hook.unmount();
+            expect(vi.getTimerCount()).toBe(timerCount);
+            await returnAndFlush();
+            expect(mockHandleTrancheRefresh).not.toHaveBeenCalled();
+        });
+
+        it.each(['disabled', 'logged-out'])('test_pending_refresh_%s_clears_timer_and_blocks_events', async (state) => {
+            const hook = mountRefresh();
+            const timerCount = vi.getTimerCount();
+            const { userDetails } = useAirdropStore.getState();
+            act(dispatchReturn);
+            if (state === 'disabled') hook.rerender(false);
+            else act(() => useAirdropStore.setState({ userDetails: undefined }));
+            expect(vi.getTimerCount()).toBe(timerCount);
+            await returnAndFlush();
+            expect(mockHandleTrancheRefresh).not.toHaveBeenCalled();
+            if (state === 'disabled') hook.rerender(true);
+            else act(() => useAirdropStore.setState({ userDetails }));
+            await returnAndFlush();
+            expect(mockHandleTrancheRefresh).toHaveBeenCalledTimes(1);
+        });
+
+        function mockOverlappingRefreshes() {
+            const first = deferred<boolean>();
+            const second = deferred<boolean>();
+            mockHandleTrancheRefresh.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+            return async () => {
+                expect(mockHandleTrancheRefresh).toHaveBeenCalledTimes(2);
+                await act(async () => first.resolve(true));
+                expect(queryClient.invalidateQueries).not.toHaveBeenCalled();
+                await returnAndFlush();
+                expect(mockHandleTrancheRefresh).toHaveBeenCalledTimes(2);
+                await act(async () => second.resolve(true));
+                expect(queryClient.invalidateQueries).toHaveBeenCalledTimes(1);
+            };
+        }
+
+        it('cancels pending timers and skips stale invalidations across account changes', async () => {
+            const { userDetails } = useAirdropStore.getState();
+            const switchUser = (id: string) =>
+                act(() =>
+                    useAirdropStore.setState({ userDetails: { ...userDetails!, user: { ...userDetails!.user, id } } })
+                );
+            const checkStaleCompletion = mockOverlappingRefreshes();
+            mountRefresh();
+            act(dispatchReturn);
+            switchUser('user-2');
+            await flushRefresh();
+            expect(mockHandleTrancheRefresh).not.toHaveBeenCalled();
+            await returnAndFlush();
+            switchUser('user-3');
+            await returnAndFlush();
+            await checkStaleCompletion();
+        });
+
+        it('skips the success callback if unmounted during invalidation', async () => {
+            const invalidation = deferred<void>();
+            vi.mocked(queryClient.invalidateQueries).mockReturnValueOnce(invalidation.promise);
+            const onRefreshSuccess = vi.fn();
+            const hook = renderHook(() => useTrancheAutoRefresh({ onRefreshSuccess }), { wrapper });
+            await returnAndFlush();
+            expect(queryClient.invalidateQueries).toHaveBeenCalledTimes(1);
+            hook.unmount();
+            await act(async () => invalidation.resolve());
+            expect(onRefreshSuccess).not.toHaveBeenCalled();
+        });
+
+        it('test_in_flight_refresh_ignores_events_until_invalidation_finishes', async () => {
+            const invalidation = deferred<void>();
+            vi.mocked(queryClient.invalidateQueries).mockReturnValueOnce(invalidation.promise);
+            mountRefresh();
+            await returnAndFlush();
+            expect(mockHandleTrancheRefresh).toHaveBeenCalledTimes(1);
+            await returnAndFlush();
+            expect(mockHandleTrancheRefresh).toHaveBeenCalledTimes(1);
+            await act(async () => invalidation.resolve());
+            await returnAndFlush();
+            expect(mockHandleTrancheRefresh).toHaveBeenCalledTimes(2);
+        });
+
+        it('test_stalled_automatic_refresh_allows_later_return_without_stale_completion_clearing_guard', async () => {
+            const checkStaleCompletion = mockOverlappingRefreshes();
+            mountRefresh();
+            await returnAndFlush();
+            expect(mockHandleTrancheRefresh).toHaveBeenCalledTimes(1);
+            await act(() => vi.advanceTimersByTimeAsync(29_000));
+            await returnAndFlush();
+            expect(mockHandleTrancheRefresh).toHaveBeenCalledTimes(1);
+            await act(() => vi.advanceTimersByTimeAsync(1_000));
+            await returnAndFlush();
+            await checkStaleCompletion();
+            await returnAndFlush();
+            expect(mockHandleTrancheRefresh).toHaveBeenCalledTimes(3);
+        });
+
+        it('allows an explicit refresh without releasing the automatic refresh guard', async () => {
+            const automatic = deferred<boolean>();
+            mockHandleTrancheRefresh.mockReturnValueOnce(automatic.promise);
+            const hook = mountRefresh();
+            await returnAndFlush();
+            await expect(hook.result.current.refreshTranches()).resolves.toBe(true);
+            await returnAndFlush();
+            expect(mockHandleTrancheRefresh).toHaveBeenCalledTimes(2);
+            await act(async () => automatic.resolve(true));
+            expect(queryClient.invalidateQueries).toHaveBeenCalledTimes(2);
+        });
+
+        it('test_disabled_hook_explicit_refresh_still_works', async () => {
+            const hook = mountRefresh(false);
+            await returnAndFlush();
+            expect(mockHandleTrancheRefresh).not.toHaveBeenCalled();
+            await expect(hook.result.current.refreshTranches()).resolves.toBe(true);
+            expect(mockHandleTrancheRefresh).toHaveBeenCalledTimes(1);
+        });
     });
 });
