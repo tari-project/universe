@@ -7,10 +7,14 @@ const parseTimestampMs = (timestamp: string | number): number => {
     return Number.isNaN(parsed) ? 0 : parsed;
 };
 
-const sortTransactions = (txs: DisplayedTransaction[]): DisplayedTransaction[] => {
+const sortTransactions = (txs: DisplayedTransaction[], existingCount: number): DisplayedTransaction[] => {
     if (txs.length <= 1) return txs;
-    const decorated = txs.map((tx) => ({ tx, ts: parseTimestampMs(tx.blockchain.timestamp) }));
-    decorated.sort((a, b) => b.ts - a.ts);
+    const decorated = txs.map((tx, index) => ({
+        tx,
+        ts: parseTimestampMs(tx.blockchain.timestamp),
+        isNew: index >= existingCount,
+    }));
+    decorated.sort((a, b) => b.ts - a.ts || Number(b.isNew) - Number(a.isNew));
     return decorated.map((entry) => entry.tx);
 };
 
@@ -19,6 +23,7 @@ export const mergeTransactions = (
     incomingList: DisplayedTransaction[],
     upsert: boolean // true = Add if new, false = Only update if exists
 ): DisplayedTransaction[] => {
+    if (incomingList.length === 0) return currentList;
     const updatedList = [...currentList];
 
     // TxId is a u64 on the wire; both sides of this comparison come out of the same
@@ -29,7 +34,6 @@ export const mergeTransactions = (
         if (!indexById.has(tx.id)) indexById.set(tx.id, index);
     });
 
-    const addedItems: DisplayedTransaction[] = [];
     let hasChanges = false;
     let needsResort = false;
 
@@ -52,7 +56,8 @@ export const mergeTransactions = (
                 hasChanges = true;
             }
         } else if (upsert) {
-            addedItems.push(newTx);
+            indexById.set(newTx.id, updatedList.length);
+            updatedList.push(newTx);
             hasChanges = true;
             needsResort = true;
         }
@@ -61,5 +66,5 @@ export const mergeTransactions = (
     if (!hasChanges) return currentList;
     if (!needsResort) return updatedList;
 
-    return sortTransactions([...addedItems, ...updatedList]);
+    return sortTransactions(updatedList, currentList.length);
 };

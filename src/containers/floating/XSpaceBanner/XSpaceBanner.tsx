@@ -9,12 +9,14 @@ import {
     LiveBadgeText,
     LiveBadgeWrapper,
     LiveWrapper,
+    Marquee,
     Title,
     TitleContainer,
 } from './XSpaceBanner.style';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useSyncExternalStore } from 'react';
 import XSpaceSvg from '@app/components/svgs/XSpaceSvg';
 import { open } from '@tauri-apps/plugin-shell';
+import { isAllowedExternalUrl } from '@app/utils/externalUrl';
 import { XSpaceEventType } from '@app/utils/XSpaceEventType';
 import { useTranslation } from 'react-i18next';
 import { formatDateForEvent } from './formatDate';
@@ -37,68 +39,77 @@ const testingXSpaceEvent = {
 
 */
 
+const isDateInput = (value: unknown) => typeof value === 'string' || typeof value === 'number' || value instanceof Date;
+
+function subscribeToClock(check: () => void) {
+    const interval = setInterval(check, 15_000);
+    return () => clearInterval(interval);
+}
+
+const noSubscription = () => () => undefined;
+
 const XSpaceEventBanner = () => {
-    const latestXSpaceEvent = useAirdropStore((state) => state.latestXSpaceEvent);
+    const feedEvent = useAirdropStore(({ latestXSpaceEvent: event }) => {
+        if (typeof event?.text !== 'string' || !isDateInput(event.visibilityStart)) return null;
+        if (event.goingLive == null) return event;
+        if (!isDateInput(event.goingLive)) return null;
+        if (event.type === XSpaceEventType.event && !isDateInput(event.visibilityEnd)) return null;
+        return event;
+    });
     const showTapplet = useUIStore((s) => s.showTapplet);
-    const [isTextTooLong, setIsTextTooLong] = useState(false);
-    const [transitionPixelWidth, setTransitionPixelWidth] = useState(0);
-    const [isVisible, setIsVisible] = useState(false);
-    const [isLive, setIsLive] = useState(false);
-    const titleRef = useRef<HTMLDivElement>(null);
-    const containerRef = useRef<HTMLDivElement>(null);
+    const phase = useSyncExternalStore(feedEvent ? subscribeToClock : noSubscription, () => {
+        const now = new Date();
+        if (!feedEvent || !(now >= new Date(feedEvent.visibilityStart))) return 'hidden';
+        if (
+            feedEvent.type === XSpaceEventType.event &&
+            feedEvent.goingLive != null &&
+            new Date(feedEvent.goingLive) <= now &&
+            now <= new Date(feedEvent.visibilityEnd)
+        ) {
+            return 'live';
+        }
+        return 'scheduled';
+    });
+    const visibleEvent = phase === 'hidden' ? null : feedEvent;
+    const isTextTooLong = (visibleEvent?.text.length || 0) > 25;
     const { t } = useTranslation('common', { useSuspense: false });
 
     const isLoggedIn = useAirdropStore((s) => !!s.airdropTokens);
     const crewRewardsActive = useCrewRewardsStore((s) => s.showWidget);
     const crewRewardsMinimized = useCrewRewardsStore((s) => s.isMinimized);
 
-    useEffect(() => {
-        if (!latestXSpaceEvent) return;
-
-        const checkVisibility = () => {
-            const now = new Date();
-            const start = new Date(latestXSpaceEvent.visibilityStart);
-            setIsVisible(now >= start);
-
-            if (!latestXSpaceEvent.goingLive || latestXSpaceEvent.type !== XSpaceEventType.event) return;
-            const currentDate = new Date();
-            const visibilityDate = new Date(latestXSpaceEvent.visibilityEnd);
-            const goLiveDate = new Date(latestXSpaceEvent.goingLive);
-            setIsLive(visibilityDate >= currentDate && goLiveDate <= currentDate);
-        };
-
-        checkVisibility();
-        const interval = setInterval(checkVisibility, 15000); // check every 15 sec
-        return () => clearInterval(interval);
-    }, [latestXSpaceEvent]);
-
-    useEffect(() => {
-        const textTooLong = (latestXSpaceEvent?.text.length || 0) > 25;
-        setIsTextTooLong(textTooLong);
-        if (textTooLong && titleRef.current && containerRef.current) {
-            const titleWidth = titleRef.current.scrollWidth || 0;
-            setTransitionPixelWidth(titleWidth / 2);
-        } else {
-            setTransitionPixelWidth(0);
-        }
-    }, [latestXSpaceEvent, isVisible, showTapplet]);
-
     const displayedDate = useMemo(() => {
+        if (visibleEvent?.goingLive == null) return null;
+        const date = new Date(visibleEvent.goingLive);
+        return Number.isNaN(date.getTime()) ? null : formatDateForEvent(date);
+    }, [visibleEvent]);
+
+    const link = visibleEvent?.link;
+    const canOpen = isAllowedExternalUrl(link);
+    const openEvent = async () => {
+        if (!canOpen) return;
         try {
-            return latestXSpaceEvent?.goingLive ? formatDateForEvent(new Date(latestXSpaceEvent.goingLive)) : null;
-        } catch (error) {
-            console.error('Invalid date format for event:', error);
-            return null;
+            await open(link);
+        } catch {
+            console.error('Failed to open X Space event');
         }
-    }, [latestXSpaceEvent]);
+    };
 
     return (
         <AnimatePresence>
-            {latestXSpaceEvent && isVisible && !showTapplet && (
+            {visibleEvent && !showTapplet && (
                 <BannerContent
-                    onClick={() => {
-                        open(latestXSpaceEvent.link);
+                    role="button"
+                    aria-disabled={!canOpen}
+                    tabIndex={0}
+                    title={isTextTooLong ? visibleEvent.text : undefined}
+                    onKeyDown={(event) => {
+                        if (event.key === 'Enter' || event.key === ' ') {
+                            event.preventDefault();
+                            if (!event.repeat) void openEvent();
+                        }
                     }}
+                    onClick={openEvent}
                     $crewRewardsActive={crewRewardsActive && !showTapplet}
                     $crewRewardsMinimized={crewRewardsMinimized && crewRewardsActive && !showTapplet}
                     $isLoggedIn={isLoggedIn}
@@ -116,7 +127,7 @@ const XSpaceEventBanner = () => {
                                 delay: 0.5,
                             }}
                         >
-                            {isLive ? (
+                            {phase === 'live' ? (
                                 <LiveWrapper
                                     key="live"
                                     initial={{ opacity: 0, y: -20 }}
@@ -141,9 +152,16 @@ const XSpaceEventBanner = () => {
                                 </DateLabel>
                             )}
 
-                            <TitleContainer ref={containerRef} $hasTextOverflow={isTextTooLong}>
-                                <Title ref={titleRef} $marqueeOffsetPx={isTextTooLong ? transitionPixelWidth : 0}>
-                                    {`${latestXSpaceEvent.text} ${isTextTooLong ? latestXSpaceEvent.text : ''}`}
+                            <TitleContainer $hasTextOverflow={isTextTooLong}>
+                                <Title>
+                                    {isTextTooLong ? (
+                                        <Marquee>
+                                            {visibleEvent.text}
+                                            <span aria-hidden="true"> {visibleEvent.text}</span>
+                                        </Marquee>
+                                    ) : (
+                                        visibleEvent.text
+                                    )}
                                 </Title>
                             </TitleContainer>
                         </ContentContainer>

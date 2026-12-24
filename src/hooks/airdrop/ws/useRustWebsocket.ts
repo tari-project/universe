@@ -22,8 +22,10 @@ export default function useAirdropWebsocket() {
         let cancelled = false;
         let unlistenFn: UnlistenFn | null = null;
 
-        listen('ws-status-change', (event) => {
-            if (cancelled) return;
+        let previousStatus: string | undefined;
+        listen<string>('ws-status-change', (event) => {
+            if (cancelled || event.payload === previousStatus) return;
+            previousStatus = event.payload;
             console.info('websocket status changed:', event.payload);
         }).then((unlisten) => {
             if (cancelled) {

@@ -91,19 +91,18 @@ import {
 import { handleConfigCoreLoaded } from '@app/store/actions/config/core.ts';
 import { handleFeedbackExitSurveyRequested } from '@app/store/stores/userFeedbackStore';
 
-const LOG_EVENT_TYPES = ['WalletAddressUpdate', 'CriticalProblem', 'MissingApplications'];
+const loggableProblemTitles = new Set([
+    'Wallet(Seedless) not initialized!',
+    'Wallet(seed) not initialized!',
+    'Wallet config migration failed!',
+    'common:wallet-keys-problem',
+    'common:wallet-settings-problem',
+    'common:installation-problem',
+    'error.title.space',
+]);
 
 const useTauriEventsListener = () => {
     const eventRef = useRef<BackendStateUpdateEvent | null>(null);
-    function handleLogUpdate(newEvent: BackendStateUpdateEvent) {
-        if (LOG_EVENT_TYPES.includes(newEvent.event_type)) {
-            const isEqual = deepEqual(eventRef.current, newEvent);
-            if (!isEqual) {
-                console.info(newEvent.event_type, newEvent.payload);
-                eventRef.current = newEvent;
-            }
-        }
-    }
 
     const setupListener = useCallback(async (isCancelled: () => boolean) => {
         // Set up the event listener
@@ -111,8 +110,8 @@ const useTauriEventsListener = () => {
             BACKEND_STATE_UPDATE,
             async ({ payload: event }: { payload: BackendStateUpdateEvent }) => {
                 if (isCancelled()) return;
-                handleLogUpdate(event);
-                switch (event.event_type) {
+                const eventType = event.event_type;
+                switch (eventType) {
                     case 'UpdateAppModuleStatus':
                         await handleAppModulesUpdate(event.payload);
                         break;
@@ -203,6 +202,15 @@ const useTauriEventsListener = () => {
                         handleAvailableMinersChanged(event.payload);
                         break;
                     case 'CriticalProblem': {
+                        if (!deepEqual(eventRef.current, event)) {
+                            const { title } = event.payload;
+                            if (title && loggableProblemTitles.has(title)) {
+                                console.info(eventType, title);
+                            } else {
+                                console.info(eventType);
+                            }
+                            eventRef.current = event;
+                        }
                         const isMacAppFolderError =
                             event.payload.title === 'common:installation-problem' &&
                             event.payload.description === 'common:not-installed-in-applications-directory';
@@ -336,7 +344,7 @@ const useTauriEventsListener = () => {
                         setShowBatteryAlert(event.payload);
                         break;
                     default:
-                        console.warn('Unknown event', JSON.stringify(event));
+                        console.warn('Unknown event', eventType);
                         break;
                 }
             }

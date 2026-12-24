@@ -2,60 +2,40 @@ import { PoolStats } from '@app/types/app-status';
 import { PoolType, RewardValues, useMiningPoolsStore } from '../useMiningPoolsStore';
 import { deepEqual } from '@app/utils/objectDeepEqual.ts';
 import i18n from 'i18next';
-import { removeXTMCryptoDecimals } from '@app/utils';
+import { formatValue } from '@app/utils';
 import { useConfigPoolsStore } from '../useAppConfigStore';
 import { useMiningMetricsStore } from '@app/store';
 
-const fmtMatch = (value: number, max = 4) =>
-    Intl.NumberFormat(i18n.language, {
-        minimumFractionDigits: value > 0 ? 1 : 0,
-        maximumFractionDigits: max,
-        notation: 'standard',
-        style: 'decimal',
-    }).format(value);
+// Truncate in micro-XTM before scaling so 1.15 XTM doesn't floor to 1.14.
+const floorXtm = (amount: number) => Math.floor(amount / 100) / 10_000;
+const lastFormat: Partial<Record<PoolType, { language: string; unpaid: number; text: string }>> = {};
 
-function canUpdate(stats: PoolStats, currentStats?: PoolStats): boolean {
-    if (!currentStats) return true;
-    return !deepEqual(currentStats, stats);
+function formatUnpaid(type: PoolType, unpaid: number) {
+    const cached = lastFormat[type];
+    if (cached && cached.language === i18n.language && cached.unpaid === unpaid) return cached.text;
+
+    const rounded = Math.floor(unpaid / 10_000) / 100;
+    const text = floorXtm(unpaid) ? formatValue(rounded, { minimumFractionDigits: rounded > 0 ? 1 : 0 }) : '0';
+    lastFormat[type] = { language: i18n.language, unpaid, text };
+    return text;
 }
 
-function parseValues(
-    stats: PoolStats,
-    currentStats?: PoolStats,
-    currentRewards?: RewardValues
-): {
-    shouldUpdate: boolean;
-    stats?: PoolStats;
-    unpaidFMT?: string;
-    diff?: number | null;
-    canTriggerAnimation?: boolean;
-} {
-    const shouldUpdate = canUpdate(stats, currentStats);
-    if (!shouldUpdate) {
-        return {
-            shouldUpdate: false,
-            stats: currentStats,
-            unpaidFMT: currentRewards?.unpaidFMT,
-            diff: currentRewards?.rewardValue,
-        };
+function parseValues(type: PoolType, stats: PoolStats, currentStats?: PoolStats, currentRewards?: RewardValues) {
+    const unpaidFMT = formatUnpaid(type, stats.unpaid);
+    let rewardValue = currentRewards?.rewardValue;
+    if (!currentStats || stats.unpaid !== currentStats.unpaid) {
+        const { cpu_mining_status, gpu_mining_status } = useMiningMetricsStore.getState();
+        const canAnimate = rewardValue !== null && (cpu_mining_status.is_mining || gpu_mining_status.is_mining);
+        const diff = stats.unpaid ? stats.unpaid - (currentStats?.unpaid || 0) : 0;
+        rewardValue = canAnimate ? floorXtm(diff) : 0;
     }
 
-    const isMining =
-        useMiningMetricsStore.getState().cpu_mining_status.is_mining ||
-        useMiningMetricsStore.getState().gpu_mining_status.is_mining;
-    const unpaid = stats?.unpaid ? Math.floor(removeXTMCryptoDecimals(stats?.unpaid) * 10_000) / 10_000 : 0;
-    const unpaidFMT = unpaid ? fmtMatch(Math.floor(unpaid * 100) / 100, 2) : '0';
-
-    const canTriggerAnimation = currentRewards?.rewardValue !== null && isMining;
-
-    const _diff = stats?.unpaid ? stats?.unpaid - (currentStats?.unpaid || 0) : 0;
-    const diff = Math.floor(removeXTMCryptoDecimals(_diff) * 10_000) / 10_000;
     return {
-        shouldUpdate: true,
-        stats,
-        unpaidFMT,
-        diff,
-        canTriggerAnimation,
+        stats: currentStats && deepEqual(currentStats, stats) ? currentStats : stats,
+        rewards:
+            currentRewards?.rewardValue === rewardValue && currentRewards?.unpaidFMT === unpaidFMT
+                ? currentRewards
+                : { ...currentRewards, rewardValue, unpaidFMT },
     };
 }
 
@@ -79,25 +59,9 @@ export const setCpuPoolStats = (cpuPoolStats: Record<string, PoolStats>) => {
     if (!cpuPoolStats[currentSelectedPool]) return;
 
     useMiningPoolsStore.setState((c) => {
-        const parsed = parseValues(cpuPoolStats[currentSelectedPool], c.cpuPoolStats, c.cpuRewards);
-        const nextRewardValue = parsed.canTriggerAnimation ? parsed.diff : 0;
-        if (
-            !parsed.shouldUpdate &&
-            c.cpuRewards?.rewardValue === nextRewardValue &&
-            c.cpuRewards?.unpaidFMT === parsed.unpaidFMT
-        ) {
-            return c;
-        }
-
-        return {
-            ...c,
-            cpuPoolStats: parsed.stats,
-            cpuRewards: {
-                ...c.cpuRewards,
-                rewardValue: nextRewardValue,
-                unpaidFMT: parsed.unpaidFMT,
-            },
-        };
+        const { stats, rewards } = parseValues('CPU', cpuPoolStats[currentSelectedPool], c.cpuPoolStats, c.cpuRewards);
+        if (stats === c.cpuPoolStats && rewards === c.cpuRewards) return c;
+        return { cpuPoolStats: stats, cpuRewards: rewards };
     });
 };
 export const setGpuPoolStats = (gpuPoolStats: Record<string, PoolStats>) => {
@@ -106,24 +70,8 @@ export const setGpuPoolStats = (gpuPoolStats: Record<string, PoolStats>) => {
     if (!gpuPoolStats[currentSelectedPool]) return;
 
     useMiningPoolsStore.setState((c) => {
-        const parsed = parseValues(gpuPoolStats[currentSelectedPool], c.gpuPoolStats, c.gpuRewards);
-        const nextRewardValue = parsed.canTriggerAnimation ? parsed.diff : 0;
-        if (
-            !parsed.shouldUpdate &&
-            c.gpuRewards?.rewardValue === nextRewardValue &&
-            c.gpuRewards?.unpaidFMT === parsed.unpaidFMT
-        ) {
-            return c;
-        }
-
-        return {
-            ...c,
-            gpuPoolStats: parsed.stats,
-            gpuRewards: {
-                ...c.gpuRewards,
-                rewardValue: nextRewardValue,
-                unpaidFMT: parsed.unpaidFMT,
-            },
-        };
+        const { stats, rewards } = parseValues('GPU', gpuPoolStats[currentSelectedPool], c.gpuPoolStats, c.gpuRewards);
+        if (stats === c.gpuPoolStats && rewards === c.gpuRewards) return c;
+        return { gpuPoolStats: stats, gpuRewards: rewards };
     });
 };

@@ -6,7 +6,7 @@ const marqueeScroll = keyframes`
         transform: translateX(0);
     }
     100% {
-        transform: translateX(var(--marquee-offset, -50%));
+        transform: translateX(-50%);
     }
 `;
 
@@ -31,8 +31,15 @@ export const BannerContent = styled(m.div)<{
     cursor: pointer;
     pointer-events: all;
 
-    &:hover {
+    &[aria-disabled='true'] {
+        cursor: default;
+    }
+    &:hover:not([aria-disabled='true']) {
         transform: scale(1.05);
+    }
+    &:focus-visible {
+        outline: 2px solid #fff;
+        outline-offset: -4px;
     }
     transition: all 0.2s ease-in-out;
 
@@ -115,7 +122,7 @@ export const TitleContainer = styled(m.div)<{ $hasTextOverflow: boolean }>`
                 z-index: 2;
                 pointer-events: none;
             }
-            &::before {
+            ${BannerContent}:hover &::before, ${BannerContent}:focus-visible &::before {
                 left: 0;
                 background: linear-gradient(to right, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 0) 100%);
             }
@@ -126,7 +133,7 @@ export const TitleContainer = styled(m.div)<{ $hasTextOverflow: boolean }>`
         `}
 `;
 
-export const Title = styled(m.span)<{ $marqueeOffsetPx?: number }>`
+export const Title = styled(m.span)`
     display: inline-block;
     white-space: nowrap;
     max-width: 168px;
@@ -137,13 +144,19 @@ export const Title = styled(m.span)<{ $marqueeOffsetPx?: number }>`
     font-size: 12px;
     line-height: 17px;
     letter-spacing: 1%;
-    ${({ $marqueeOffsetPx }) =>
-        $marqueeOffsetPx && $marqueeOffsetPx > 0
-            ? css`
-                  --marquee-offset: -${$marqueeOffsetPx}px;
-                  animation: ${marqueeScroll} 10s linear 1s infinite;
-              `
-            : ''}
+`;
+
+export const Marquee = styled.span`
+    display: inline-block;
+    & > span {
+        visibility: hidden;
+    }
+    ${BannerContent}:hover &, ${BannerContent}:focus-visible & {
+        animation: ${marqueeScroll} 10s linear 1s infinite;
+        & > span {
+            visibility: visible;
+        }
+    }
 `;
 
 export const LiveBadgeWrapper = styled(m.div)`
