@@ -57,28 +57,26 @@ export function useFetchExplorerData() {
         enabled: visualMode,
         refetchOnWindowFocus: true,
         refetchInterval: ({ state }) => {
-            const currentDataTip = state.data?.[0].height;
-            const BASE = 1000 * 30;
-            if (!latestNodeBlockHeight || !isMining || !currentDataTip) {
-                return BASE;
-            }
-
-            return currentDataTip < latestNodeBlockHeight ? 1000 : BASE;
+            const currentDataTip = state.data?.[0]?.height;
+            const catchingUp =
+                isMining && currentDataTip && latestNodeBlockHeight && currentDataTip < latestNodeBlockHeight;
+            return catchingUp ? 10000 : 30000;
         },
         staleTime: 60 * 1000,
     });
 
-    const currentDataTip = data?.[0].height;
+    const currentDataTip = data?.[0]?.height;
 
     useEffect(() => {
         if (!currentDataTip || !latestNodeBlockHeight) return;
         const nodeSync = latestNodeBlockHeight <= currentDataTip;
-        const shouldProccess = nodeSync && isMining && !isLoading && !isLoading && !cancelProcess.current;
-        if (shouldProccess) {
+        if (nodeSync && isMining && !isLoading && !cancelProcess.current) {
             cancelProcess.current = true;
-            processNewBlock().then(() => {
-                cancelProcess.current = false;
-            });
+            processNewBlock()
+                .catch((error) => console.error('Failed to process new block', error))
+                .finally(() => {
+                    cancelProcess.current = false;
+                });
         }
     }, [currentDataTip, isLoading, isMining, latestNodeBlockHeight]);
 
