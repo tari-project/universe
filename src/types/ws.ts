@@ -7,7 +7,6 @@ export enum WebsocketEventNames {
     REFERRAL_INSTALL_REWARD = 'referral_install_reward',
     USER_SCORE_UPDATE = 'user_score_update',
     X_SPACE_EVENT = 'x_space_event',
-    CREW_NUDGE = 'crew_nudge',
 }
 
 interface QuestCompletedEvent {
@@ -57,15 +56,6 @@ export interface XSpaceEvent {
     id: string;
 }
 
-export interface CrewNudgeEvent {
-    name: WebsocketEventNames.CREW_NUDGE;
-}
-
-export type WebsocketUserEvent =
-    | UserScoreUpdate
-    | ReferralInstallRewardEvent
-    | QuestCompletedEvent
-    | XSpaceEventUpdate
-    | CrewNudgeEvent;
+export type WebsocketUserEvent = UserScoreUpdate | ReferralInstallRewardEvent | QuestCompletedEvent | XSpaceEventUpdate;
 
 export type WebsocketGlobalEvent = XSpaceEventUpdate;

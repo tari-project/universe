@@ -1,4 +1,3 @@
-import { v4 as uuidv4 } from 'uuid';
 import { useCallback, useState } from 'react';
 import { open } from '@tauri-apps/plugin-shell';
 
@@ -18,7 +17,7 @@ export function useAirdropAuth() {
     useFetchAirdropToken({ canListen: linkOpened });
 
     const prepareAirdropLink = useCallback(async () => {
-        const token = uuidv4();
+        const token = crypto.randomUUID();
         if (!allowTelemetry) {
             await setAllowTelemetry(true);
         }
