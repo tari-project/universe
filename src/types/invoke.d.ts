@@ -11,7 +11,7 @@ import {
 import { StalledTransaction } from './app-status.ts';
 import { LocalBlockStats } from './mining/blocks.ts';
 import { displayMode } from '../store/types.ts';
-import { BasePoolData, ConfigBackendInMemory, PauseOnBatteryModeState } from './configs.ts';
+import { ConfigBackendInMemory, PauseOnBatteryModeState } from './configs.ts';
 import { ExchangeMiner } from './exchange';
 import { ActiveTapplet } from './tapplets/tapplet.types';
 import { SchedulerEventTiming, SchedulerEventType } from './mining/schedule.ts';
@@ -75,10 +75,6 @@ declare module '@tauri-apps/api/core' {
     function invoke(param: 'exit_application'): Promise<string>;
     function invoke(param: 'restart_application'): Promise<string>;
     function invoke(param: 'set_use_tor', payload: { useTor: boolean }): Promise<void>;
-    function invoke(
-        param: 'get_transactions',
-        payload: { offset?: number; limit?: number; statusBitflag?: number }
-    ): Promise<TransactionInfo[]>;
     function invoke(param: 'import_seed_words', payload: { seedWords: string[] }): Promise<void>;
     function invoke(param: 'get_tor_config'): Promise<TorConfig>;
     function invoke(param: 'get_tor_entry_guards'): Promise<string[]>;
@@ -101,8 +97,6 @@ declare module '@tauri-apps/api/core' {
         param: 'set_show_experimental_settings',
         payload: { showExperimentalSettings: boolean }
     ): Promise<void>;
-    function invoke(param: 'websocket_connect'): Promise<void>;
-    function invoke(param: 'websocket_close'): Promise<void>;
     function invoke(
         param: 'set_monerod_config',
         payload: {
@@ -163,8 +157,6 @@ declare module '@tauri-apps/api/core' {
     function invoke(param: 'save_wxtm_address', payload: { address: string; exchangeId: string }): Promise<void>;
     function invoke(param: 'change_cpu_pool', payload: { cpuPool: string }): Promise<void>;
     function invoke(param: 'change_gpu_pool', payload: { gpuPool: string }): Promise<void>;
-    function invoke(param: 'update_selected_cpu_pool', payload: { updated_config: BasePoolData }): Promise<void>;
-    function invoke(param: 'update_selected_gpu_pool', payload: { updated_config: BasePoolData }): Promise<void>;
     function invoke(param: 'reset_gpu_pool_config', payload: { gpuPoolType: string }): Promise<void>;
     function invoke(param: 'reset_cpu_pool_config', payload: { cpuPoolType: string }): Promise<void>;
     function invoke(param: 'restart_phases', payload: { phases: SetupPhase[] }): Promise<void>;

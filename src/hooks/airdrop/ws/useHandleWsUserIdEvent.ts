@@ -9,9 +9,6 @@ export function useHandleWsUserIdEvent() {
             case WebsocketEventNames.REFERRAL_INSTALL_REWARD:
                 setFlareAnimationType('FriendAccepted');
                 break;
-            case WebsocketEventNames.CREW_NUDGE:
-                // TODO: handle this
-                break;
             case WebsocketEventNames.USER_SCORE_UPDATE:
                 if (event.data.userPoints) {
                     setUserPoints({

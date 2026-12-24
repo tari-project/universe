@@ -11,6 +11,9 @@ export interface TimeParts {
     timePeriod: TimePeriod;
 }
 
+// Mirrors TimeUnit in src-tauri/src/event_scheduler.rs. Saved scheduler events come back from the
+// backend with any variant, so the members the frontend never writes are still real values.
+/** @public */
 export enum TimeUnit {
     Seconds = 'Seconds',
     Minutes = 'Minutes',
@@ -31,6 +34,9 @@ export interface BetweenTime {
     end_period: TimePeriod;
 }
 
+// Mirrors SchedulerEventState in src-tauri/src/event_scheduler.rs. The backend sets Triggered and
+// Completed, so they show up in config even though the frontend never assigns them.
+/** @public */
 export enum SchedulerEventState {
     Active = 'Active',
     Paused = 'Paused',
