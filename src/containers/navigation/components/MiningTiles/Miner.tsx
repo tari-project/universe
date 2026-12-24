@@ -1,5 +1,4 @@
-import { PoolStats } from '@app/types/app-status';
-import { formatHashrate, formatNumber, FormatPreset } from '@app/utils';
+import { formatHashrate, formatNumber, FormatPreset, removeXTMCryptoDecimals } from '@app/utils';
 import { Trans, useTranslation } from 'react-i18next';
 import Tile from './components/Tile/Tile';
 import { AnimatePresence } from 'motion/react';
@@ -25,7 +24,7 @@ export interface MinerTileProps {
     isMining: boolean;
     hashRate: number;
     isPoolEnabled: boolean;
-    poolStats?: PoolStats;
+    unpaid?: number;
     rewardThreshold?: number;
     showTooltip?: boolean;
     progressDiff?: number | null;
@@ -41,7 +40,7 @@ export default function MinerTile({
     hashRate,
     isMining,
     isMiningInitiated,
-    poolStats,
+    unpaid,
     isPoolEnabled,
     rewardThreshold,
     showTooltip,
@@ -58,7 +57,7 @@ export default function MinerTile({
     const isLoading = (isMiningInitiated && !isMining) || (isMining && !isMiningInitiated) || hashrateLoading;
 
     const formattedHashRate = formatHashrate(hashRate, true, algo);
-    const currentUnpaid = (poolStats?.unpaid || 0) / 1_000_000;
+    const currentUnpaid = removeXTMCryptoDecimals(unpaid || 0);
 
     const mainNumber = isPoolEnabled ? currentUnpaid : formattedHashRate.value;
     const mainUnit = isPoolEnabled ? 'XTM' : formattedHashRate.unit;

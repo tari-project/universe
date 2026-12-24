@@ -7,7 +7,8 @@ import { setupStoreSelectors } from '@app/store/selectors/setupStoreSelectors.ts
 import { MiningAlgorithm } from '@app/types/events-payloads.ts';
 
 export default function CPUTile() {
-    const cpuPoolStats = useMiningPoolsStore((s) => s.cpuPoolStats);
+    const unpaid = useMiningPoolsStore((s) => s.cpuPoolStats?.unpaid);
+    const minPayout = useMiningPoolsStore((s) => s.cpuPoolStats?.min_payout);
     const cpuRewards = useMiningPoolsStore((s) => s.cpuRewards);
 
     const miningInitiated = useMiningStore((s) => s.isCpuMiningInitiated);
@@ -27,8 +28,8 @@ export default function CPUTile() {
             isMiningInitiated={miningInitiated}
             hashRate={hash_rate}
             isPoolEnabled={isCpuPoolEnabled}
-            poolStats={cpuPoolStats}
-            rewardThreshold={cpuPoolStats?.min_payout || 2000000} // 2.0 XTM in micro units
+            unpaid={unpaid}
+            rewardThreshold={minPayout || 2000000} // 2.0 XTM in micro units
             showTooltip={true}
             progressDiff={cpuRewards?.rewardValue}
             unpaidFMT={cpuRewards?.unpaidFMT || '-'}

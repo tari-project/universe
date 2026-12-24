@@ -6,16 +6,31 @@ import TransactionModal from '@app/components/TransactionModal/TransactionModal.
 import SendModal from '@app/components/transactions/send/SendModal.tsx';
 import Wallet from '../wallet/sidebarWallet/wallet.tsx';
 import { useWalletStore } from '@app/store';
+import type { DisplayedTransaction } from '@app/types/app-status';
+import type { WalletStoreState } from '@app/store/useWalletStore';
 import { TransactionDetails } from '@app/components/transactions/history/transactionDetails/TransactionDetails.tsx';
 import { setSelectedTransactionId } from '@app/store/actions/walletStoreActions.ts';
 import { AnimatePresence } from 'motion/react';
 import SwapUI from '@app/components/wallet/sidebarWallet/swap.tsx';
 
+function createTransactionSelector() {
+    let transactions: DisplayedTransaction[] | undefined;
+    let selectedId: WalletStoreState['selectedTransactionId'];
+    let selected: DisplayedTransaction | undefined;
+    return (state: WalletStoreState) => {
+        if (selectedId !== state.selectedTransactionId || transactions !== state.wallet_transactions) {
+            selectedId = state.selectedTransactionId;
+            transactions = state.wallet_transactions;
+            selected = selectedId == null ? undefined : transactions.find((tx) => tx.id === selectedId);
+        }
+        return selected;
+    };
+}
+
 export default function WalletSidebarContent() {
     const { t } = useTranslation('wallet');
-    const selectedTransaction = useWalletStore((s) =>
-        s.selectedTransactionId ? (s.wallet_transactions.find((tx) => tx.id === s.selectedTransactionId) ?? null) : null
-    );
+    const [selectTransaction] = useState(createTransactionSelector);
+    const selectedTransaction = useWalletStore(selectTransaction);
     const isSwapping = useWalletStore((s) => s.is_swapping);
     const [section, setSection] = useState('history');
     return (

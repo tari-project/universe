@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
+import i18n from 'i18next';
 
 const mockInvoke = vi.fn().mockResolvedValue(undefined);
 
@@ -100,6 +101,81 @@ describe('store equality and render cost fixes (#3373)', () => {
         setGpuPoolStats({ [GpuPools.LuckyPoolC29]: { ...stats } });
         expect(useMiningPoolsStore.getState()).toBe(firstGpuState);
         expect(useMiningPoolsStore.getState().gpuRewards).toBe(firstGpuRewards);
+    });
+
+    it.each(['CPU', 'GPU'] as const)(
+        'test_%s_unrelated_and_identical_stats_preserve_zero_and_nonzero_rewards',
+        (type) => {
+            useConfigPoolsStore.setState({
+                current_cpu_pool: CpuPools.LuckyPoolRandomX,
+                current_gpu_pool: GpuPools.LuckyPoolC29,
+            });
+            useMiningPoolsStore.setState(useMiningPoolsStore.getInitialState());
+            const stats: PoolStats = { accepted_shares: 10, unpaid: 500_000, balance: 100_000, min_payout: 2_000_000 };
+            const update = (value: PoolStats) =>
+                type === 'CPU'
+                    ? setCpuPoolStats({ [CpuPools.LuckyPoolRandomX]: value })
+                    : setGpuPoolStats({ [GpuPools.LuckyPoolC29]: value });
+            const rewards = () =>
+                type === 'CPU' ? useMiningPoolsStore.getState().cpuRewards : useMiningPoolsStore.getState().gpuRewards;
+            update(stats);
+            const initial = rewards();
+            expect(initial).toEqual({ rewardValue: 0, unpaidFMT: '0.5' });
+            update({ ...stats, accepted_shares: 11, balance: 200_000 });
+            expect(rewards()).toBe(initial);
+
+            useMiningMetricsStore.setState((s) => ({ cpu_mining_status: { ...s.cpu_mining_status, is_mining: true } }));
+            update({ ...stats, unpaid: 750_000 });
+            expect(rewards()).toEqual({ rewardValue: 0.25, unpaidFMT: '0.75' });
+            const before = rewards();
+            update({ ...stats, unpaid: 750_000, accepted_shares: 11 });
+            expect(rewards()).toBe(before);
+            update({ ...stats, unpaid: 750_000, accepted_shares: 11 });
+            expect(rewards()).toBe(before);
+            update({ ...stats, unpaid: 1_150_000 });
+            expect(rewards()).toEqual({ rewardValue: 0.4, unpaidFMT: '1.15' });
+        }
+    );
+
+    it('refreshes unchanged unpaid amounts when the display language changes', () => {
+        const language = i18n.language;
+        const pool = CpuPools.LuckyPoolRandomX;
+        const stats = { accepted_shares: 10, unpaid: 750_000, balance: 0, min_payout: 2_000_000 };
+        useConfigPoolsStore.setState({ current_cpu_pool: pool });
+        try {
+            i18n.language = 'en';
+            setCpuPoolStats({ [pool]: stats });
+            expect(useMiningPoolsStore.getState().cpuRewards?.unpaidFMT).toBe('0.75');
+            i18n.language = 'de';
+            setCpuPoolStats({ [pool]: stats });
+            expect(useMiningPoolsStore.getState().cpuRewards?.unpaidFMT).toBe('0,75');
+        } finally {
+            i18n.language = language;
+        }
+    });
+
+    it('test_empty_transaction_batch_does_not_inspect_current_transactions', () => {
+        const current = [
+            {
+                get id(): number {
+                    throw new Error('empty batch must not index transactions');
+                },
+            },
+        ] as DisplayedTransaction[];
+        expect(mergeTransactions(current, [], true)).toBe(current);
+        expect(mergeTransactions(current, [], false)).toBe(current);
+    });
+
+    it('test_changed_batch_deduplicates_new_ids_and_orders_by_latest_timestamp', () => {
+        const tx = (id: number, timestamp: string, amount = 100) =>
+            ({ id, amount, blockchain: { timestamp } }) as DisplayedTransaction;
+        const result = mergeTransactions(
+            [tx(1, '2026-01-03')],
+            [tx(2, '2026-01-02'), tx(3, '2026-01-03'), tx(2, '2026-01-04', 200)],
+            true
+        );
+        expect(result.map(({ id }) => id)).toEqual([2, 3, 1]);
+        expect(result[0].amount).toBe(200);
     });
 
     it('preserves base_node_status reference when handleBaseNodeStatusUpdate receives identical status', () => {

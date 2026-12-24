@@ -54,6 +54,7 @@ vi.mock('@app/store/actions/airdropStoreActions', async (importOriginal) => {
 });
 
 import useTauriEventsListener from '@app/hooks/app/useTauriEventsListener';
+import { BACKEND_STATE_UPDATE } from '@app/types/backend-state';
 import { useUiMiningStateMachine } from '@app/hooks/mining/useMiningUiStateMachine';
 import useEarningsRecap from '@app/hooks/mining/useEarningsRecap';
 import { useAirdropPolling } from '@app/hooks/airdrop/stateHelpers/useAirdropPolling';
@@ -108,6 +109,40 @@ describe('timer and listener lifecycle fixes (#3373)', () => {
 
         second.unmount();
         expect(secondUnlisten).toHaveBeenCalledTimes(1);
+    });
+
+    it('test_unknown_backend_event_logs_type_without_serializing_payload', async () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        const info = vi.spyOn(console, 'info').mockImplementation(() => undefined);
+        const secret = 'fixture-private-wallet-address';
+        const serialize = vi.fn(() => {
+            throw new Error('payload must not be serialized');
+        });
+        const { unmount } = renderHook(() => useTauriEventsListener());
+        const [, handler] = mockListen.mock.calls.find(([name]) => name === BACKEND_STATE_UPDATE)!;
+        await act(async () => {
+            await handler({ payload: { event_type: 'WalletAddressUpdate', payload: { address: secret } } });
+            await handler({
+                payload: {
+                    event_type: 'CriticalProblem',
+                    payload: { title: 'Wallet config migration failed!', error_message: secret },
+                },
+            });
+            await handler({
+                payload: { event_type: 'CriticalProblem', payload: { title: 'common:wallet-keys-problem' } },
+            });
+            await handler({ payload: { event_type: 'CriticalProblem', payload: { title: secret } } });
+            await handler({ payload: { event_type: 'FutureEvent', payload: { toJSON: serialize } } });
+        });
+        expect(info).toHaveBeenCalledWith('CriticalProblem', 'Wallet config migration failed!');
+        expect(info).toHaveBeenCalledWith('CriticalProblem', 'common:wallet-keys-problem');
+        expect(info).toHaveBeenCalledWith('CriticalProblem');
+        expect(warn).toHaveBeenCalledWith('Unknown event', 'FutureEvent');
+        expect(serialize).not.toHaveBeenCalled();
+        expect(JSON.stringify([info.mock.calls, warn.mock.calls])).not.toContain(secret);
+        info.mockRestore();
+        unmount();
+        warn.mockRestore();
     });
 
     it('cancels pending stop retry timers in useUiMiningStateMachine on start or unmount', () => {
