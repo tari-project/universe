@@ -190,7 +190,7 @@ export default function L2ConvertModal({ conversion, account, address, available
         [status, conversion, account, setError, t]
     );
 
-    const values = methods.getValues();
+    const values = useWatch({ control: methods.control });
     const kind = conversion === 'shield' ? 'l2_shield' : 'l2_unshield';
 
     const statusEntries: StatusListEntry[] = [

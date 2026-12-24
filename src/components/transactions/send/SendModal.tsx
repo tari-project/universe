@@ -1,4 +1,4 @@
-import { FormProvider, useForm } from 'react-hook-form';
+import { FormProvider, useForm, useWatch } from 'react-hook-form';
 import TransactionModal from '@app/components/TransactionModal/TransactionModal.tsx';
 
 import { commandErrorMessage, sendErrorKey, type SendInputs } from '@app/components/transactions/send/types.ts';
@@ -48,6 +48,7 @@ export default function SendModal({ section, setSection }: SendModalProps) {
     });
 
     const { reset } = methods;
+    const values = useWatch({ control: methods.control });
     const estimateRequestIdRef = useRef(0);
 
     useEffect(() => {
@@ -203,9 +204,9 @@ export default function SendModal({ section, setSection }: SendModalProps) {
             <SendReview
                 status={status}
                 setStatus={setStatus}
-                amount={methods.getValues().amount}
-                address={methods.getValues().address}
-                message={resolvedPaymentId ? (resolvedPaymentId.payment_id ?? undefined) : methods.getValues().message}
+                amount={values.amount}
+                address={values.address ?? ''}
+                message={resolvedPaymentId ? (resolvedPaymentId.payment_id ?? undefined) : values.message}
                 paymentIdOverridden={resolvedPaymentId?.payment_id_overridden}
                 notAcceptedYet={notAcceptedYet}
                 feeMicroMinotari={feeMicroMinotari}

@@ -1,5 +1,5 @@
 import { useEffect, useCallback, useState } from 'react';
-import { useForm, Controller, RegisterOptions } from 'react-hook-form';
+import { useForm, useWatch, Controller, RegisterOptions } from 'react-hook-form';
 import { IoCopyOutline, IoCheckmarkOutline, IoCloseOutline, IoPencil } from 'react-icons/io5';
 import styled from 'styled-components';
 import { Input } from '@app/components/elements/inputs/Input';
@@ -38,7 +38,6 @@ const StyledForm = styled.form`
 const AddressEditor = ({ initialAddress, onApply, rules, isWXTM, testId }: AddressEditorProps) => {
     const {
         control,
-        watch,
         handleSubmit,
         setValue,
         setFocus,
@@ -50,7 +49,7 @@ const AddressEditor = ({ initialAddress, onApply, rules, isWXTM, testId }: Addre
     });
     const [editing, setEditing] = useState(false);
     const { copyToClipboard, isCopied } = useCopyToClipboard();
-    const address = watch('address');
+    const address = useWatch({ control, name: 'address' });
 
     function handleEditClick() {
         setFocus('address', { shouldSelect: true });

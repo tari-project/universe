@@ -1,4 +1,4 @@
-import { FormProvider, useForm } from 'react-hook-form';
+import { FormProvider, useForm, useWatch } from 'react-hook-form';
 import { CTAWrapper, HelpWrapper, TextWrapper, Wrapper } from './styles.ts';
 
 import { CodeInputValues, DEFAULT_PIN_LENGTH, PinInput } from './PinInput.tsx';
@@ -33,8 +33,12 @@ export default function CreatePin({
         defaultValues: { code: pinArr.map((_) => ({ digit: '' })) },
     });
 
-    const currentDigits = methods.watch('code');
-    const currentCode = currentDigits.map(({ digit }) => digit).join('');
+    // watch() hands back the same mutated array, which the React Compiler would memoize; useWatch re-renders with a fresh string.
+    const currentCode = useWatch({
+        control: methods.control,
+        name: 'code',
+        compute: (code) => code.map(({ digit }) => digit).join(''),
+    });
 
     function handleSubmit(data: CodeInputValues) {
         const codeValue = data.code.map(({ digit }) => digit).join('');

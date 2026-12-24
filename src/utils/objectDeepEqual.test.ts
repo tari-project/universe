@@ -176,6 +176,40 @@ describe('deepEqual', () => {
         });
     });
 
+    describe('key presence', () => {
+        it('compares Object.create(null) objects', () => {
+            const a = Object.assign(Object.create(null), { x: 1, y: { z: 2 } });
+            const b = Object.assign(Object.create(null), { x: 1, y: { z: 2 } });
+            const c = Object.assign(Object.create(null), { x: 1, w: { z: 2 } });
+            expect(deepEqual(a, b)).toBe(true);
+            expect(deepEqual(a, c)).toBe(false);
+        });
+
+        it('handles an own hasOwnProperty key', () => {
+            expect(deepEqual({ hasOwnProperty: 1, a: 2 }, { hasOwnProperty: 1, a: 2 })).toBe(true);
+            expect(deepEqual({ hasOwnProperty: 1, a: 2 }, { hasOwnProperty: 2, a: 2 })).toBe(false);
+            expect(deepEqual({ hasOwnProperty: 1 }, { a: 1 })).toBe(false);
+        });
+
+        it('does not treat a non-enumerable own key as present', () => {
+            // Array length is own but not enumerable, so Object.keys never lists it.
+            expect(deepEqual({ 0: 'x', length: 2 }, ['x', 'y'])).toBe(false);
+        });
+
+        it('does not treat inherited keys as present', () => {
+            const proto = { a: 1 };
+            const inherited = Object.assign(Object.create(proto), { b: 2 });
+            expect(deepEqual({ a: 1 }, Object.assign(Object.create(proto), {}))).toBe(false);
+            expect(deepEqual({ b: 2, a: 1 }, inherited)).toBe(false);
+        });
+
+        it('treats shared nested references as equal', () => {
+            const shared = { deep: [1, 2, { x: 3 }] };
+            expect(deepEqual({ a: shared, b: 1 }, { a: shared, b: 1 })).toBe(true);
+            expect(deepEqual({ a: shared, b: 1 }, { a: shared, b: 2 })).toBe(false);
+        });
+    });
+
     describe('same reference', () => {
         it('returns true for same object reference', () => {
             const obj = { a: 1 };

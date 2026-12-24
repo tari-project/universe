@@ -190,7 +190,7 @@ export default function BurnModal({ section, setSection, claimPublicKey }: BurnM
         [status, setError, t]
     );
 
-    const values = methods.getValues();
+    const values = useWatch({ control: methods.control });
     const amountMicro = Math.round(Number(values.amount || 0) * 1_000_000);
 
     function handleShare() {
