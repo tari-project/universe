@@ -102,15 +102,18 @@ pnpm install
 pnpm run tauri build
 ```
 
-By default the build targets **testnet**. To build for mainnet, prefix the
-command with the `TARI_TARGET_NETWORK` environment variable:
+By default the build targets **testnet** (esmeralda), and the resulting app
+can't mine on mainnet. To build for mainnet, set both `TARI_NETWORK` and
+`TARI_TARGET_NETWORK`. `TARI_NETWORK` selects the app config
+(`src-tauri/env.mainnet`), and `TARI_TARGET_NETWORK` sets the network the Tari
+crates are compiled for. Setting only one gives you a build that doesn't work:
 
 ```bash
 # Linux / macOS
-TARI_TARGET_NETWORK=mainnet pnpm run tauri build
+TARI_NETWORK=mainnet TARI_TARGET_NETWORK=mainnet pnpm run tauri build
 
 # Windows (PowerShell)
-$env:TARI_TARGET_NETWORK="mainnet"; pnpm run tauri build
+$env:TARI_NETWORK="mainnet"; $env:TARI_TARGET_NETWORK="mainnet"; pnpm run tauri build
 ```
 
 ### Output
