@@ -31,7 +31,6 @@
   "debug-info": "Gỡ lỗi",
   "disconnect": "Ngắt kết nối khỏi Airdrop",
   "errors": {
-    "fetch-tor-bridges": "Không thể tải Tor bridge. Hãy kiểm tra kết nối internet hoặc thử lại sau.",
     "invalid-bridge": "Cấu hình bridge không hợp lệ",
     "invalid-control-port": "Cấu hình cổng điều khiển không hợp lệ"
   },

@@ -31,7 +31,6 @@
   "debug-info": "Hata Ayıklama",
   "disconnect": "Airdrop\"tan Bağlantıyı Kes",
   "errors": {
-    "fetch-tor-bridges": "Tor köprüleri alınamadı. İnternet bağlantınızı kontrol edin veya daha sonra tekrar deneyin.",
     "invalid-bridge": "Köprü yapılandırması geçersiz",
     "invalid-control-port": "Kontrol Portu yapılandırması geçersiz"
   },

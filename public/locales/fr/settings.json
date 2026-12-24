@@ -31,7 +31,6 @@
   "debug-info": "Déboguer",
   "disconnect": "Se déconnecter de l\"Airdrop",
   "errors": {
-    "fetch-tor-bridges": "Échec de la récupération des ponts Tor. Vérifiez votre connexion Internet ou réessayez plus tard.",
     "invalid-bridge": "La configuration du pont est invalide",
     "invalid-control-port": "La configuration du port de contrôle est invalide"
   },

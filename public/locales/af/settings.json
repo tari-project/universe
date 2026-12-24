@@ -31,7 +31,6 @@
   "debug-info": "Ontfoutingsinligting",
   "disconnect": "Ontkoppel van Airdrop",
   "errors": {
-    "fetch-tor-bridges": "Kon nie Tor-brûe haal nie. Kontroleer jou internetverbinding of probeer later weer.",
     "invalid-bridge": "Brugkonfigurasie is ongeldig",
     "invalid-control-port": "Beheerpoort konfigurasie is ongeldig"
   },

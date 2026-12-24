@@ -1,9 +1,12 @@
 import { AppModule } from '@app/store/types/setup';
 import { UserTransactionDTO } from '@tari-project/wxtm-bridge-backend-api';
 
+export type TorBridgeType = 'obfs4' | 'snowflake' | 'meek' | 'custom';
+
 export interface TorConfig {
     control_port: number;
     use_bridges: boolean;
+    bridge_type: TorBridgeType;
     bridges: string[];
 }
 

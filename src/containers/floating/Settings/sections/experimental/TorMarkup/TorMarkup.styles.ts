@@ -1,10 +1,5 @@
-import { Input } from '@app/components/elements/inputs/Input';
 import { Typography } from '@app/components/elements/Typography';
 import styled, { css } from 'styled-components';
-
-export const StyledInput = styled(Input)<{ hasError?: boolean }>(({ theme, hasError }) => ({
-    borderColor: hasError ? theme.palette.error.main : theme.colorsAlpha.darkAlpha[10],
-}));
 
 export const ErrorTypography = styled(Typography)(({ theme }) => ({
     color: theme.palette.error.main,

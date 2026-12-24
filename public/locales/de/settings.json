@@ -31,7 +31,6 @@
   "debug-info": "Debuggen",
   "disconnect": "Von Airdrop trennen",
   "errors": {
-    "fetch-tor-bridges": "Abrufen der Tor-Brücken fehlgeschlagen. Überprüfen Sie Ihre Internetverbindung oder versuchen Sie es später erneut.",
     "invalid-bridge": "Bridge-Konfiguration ist ungültig",
     "invalid-control-port": "Steuerport-Konfiguration ist ungültig"
   },
