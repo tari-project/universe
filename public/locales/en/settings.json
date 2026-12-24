@@ -31,7 +31,6 @@
   "debug-info": "Debug",
   "disconnect": "Disconnect from Airdrop",
   "errors": {
-    "fetch-tor-bridges": "Failed to fetch Tor bridges. Check your internet connection or try again later.",
     "invalid-bridge": "Bridge configuration is invalid",
     "invalid-control-port": "Control Port configuration is invalid"
   },
@@ -248,7 +247,15 @@
   },
   "terms-and-conditions": "Terms & Conditions",
   "theme": "Theme",
+  "tor-bridge-type": "Bridge type",
+  "tor-bridge-types": {
+    "custom": "Custom",
+    "meek": "Built-in meek",
+    "obfs4": "Built-in obfs4",
+    "snowflake": "Built-in snowflake"
+  },
   "tor-bridges": "Tor Bridges",
+  "tor-custom-bridges-placeholder": "One bridge per line, e.g. obfs4 IP:PORT FINGERPRINT cert=CERT iat-mode=0",
   "tor-entry-guards": "Tor Entry Guards",
   "tor-unavailable-fallback": "Tor unavailable, running without it",
   "tribe": "Squad",

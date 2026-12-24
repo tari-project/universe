@@ -31,7 +31,6 @@
   "debug-info": "Debug",
   "disconnect": "Putuskan dari Airdrop",
   "errors": {
-    "fetch-tor-bridges": "Gagal mengambil jembatan Tor. Periksa koneksi internet Anda atau coba lagi nanti.",
     "invalid-bridge": "Konfigurasi jembatan tidak valid",
     "invalid-control-port": "Konfigurasi Port Kontrol tidak valid"
   },

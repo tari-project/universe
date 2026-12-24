@@ -31,7 +31,6 @@
   "debug-info": "デバッグ",
   "disconnect": "エアドロップから切断",
   "errors": {
-    "fetch-tor-bridges": "Torブリッジの取得に失敗しました。インターネット接続を確認するか、後でもう一度お試しください。",
     "invalid-bridge": "ブリッジ設定が無効です",
     "invalid-control-port": "コントロールポートの設定が無効です"
   },

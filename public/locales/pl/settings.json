@@ -31,7 +31,6 @@
   "debug-info": "Informacje debugowania",
   "disconnect": "Odłącz od Airdrop",
   "errors": {
-    "fetch-tor-bridges": "Nie udało się pobrać mostów Tor. Sprawdź połączenie internetowe lub spróbuj ponownie później.",
     "invalid-bridge": "Konfiguracja mostu jest nieprawidłowa",
     "invalid-control-port": "Konfiguracja portu kontrolnego jest nieprawidłowa"
   },

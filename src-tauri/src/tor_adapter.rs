@@ -21,6 +21,7 @@
 // USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 use std::collections::HashMap;
+use std::net::SocketAddr;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU16, Ordering};
@@ -123,7 +124,7 @@ fn decode_html_entities(input: &str) -> String {
 }
 
 /// Normalises a bridge line: decodes HTML character references and trims
-/// surrounding whitespace. Used for fetched bridges, bridges saved by the user,
+/// surrounding whitespace. Used for bridges saved by the user, the bundle's defaults,
 /// and bridges already stored in `tor_config.json` by older versions.
 pub(crate) fn normalize_bridge_line(line: &str) -> String {
     decode_html_entities(line).trim().to_string()
@@ -143,22 +144,30 @@ struct PtConfig {
     bridges: std::collections::BTreeMap<String, Vec<String>>,
 }
 
-fn parse_default_bridges(pt_config: &[u8]) -> Result<Vec<String>, Error> {
-    let config: PtConfig = serde_json::from_slice(pt_config)?;
+/// The built-in bridge lines of one type, read from the pt_config.json `bridges` key of the same
+/// name. `Custom` has no built-in lines.
+fn parse_default_bridges(pt_config: &[u8], bridge_type: BridgeType) -> Result<Vec<String>, Error> {
+    let mut config: PtConfig = serde_json::from_slice(pt_config)?;
+    let key = match bridge_type {
+        BridgeType::Obfs4 => "obfs4",
+        BridgeType::Snowflake => "snowflake",
+        BridgeType::Meek => "meek",
+        BridgeType::Custom => return Ok(Vec::new()),
+    };
     Ok(normalize_bridges(
-        config.bridges.into_values().flatten().collect(),
+        config.bridges.remove(key).unwrap_or_default(),
     ))
 }
 
-/// Default bridge lines from the Tor bundle's pt_config.json, used only after the file matches
+/// Built-in bridge lines from the Tor bundle's pt_config.json, used only after the file matches
 /// its pinned SHA-256. A missing, modified or unreadable file yields no default bridges.
-fn load_default_bridges(tor_binary_path: &Path) -> Vec<String> {
+fn load_default_bridges(tor_binary_path: &Path, bridge_type: BridgeType) -> Vec<String> {
     let bridges = crate::executable_integrity::load_pinned_tor_file(
         tor_binary_path,
         crate::executable_integrity::TOR_PT_CONFIG,
     )
     .map_err(Error::from)
-    .and_then(|bytes| parse_default_bridges(&bytes));
+    .and_then(|bytes| parse_default_bridges(&bytes, bridge_type));
     match bridges {
         Ok(bridges) => bridges,
         Err(error) => {
@@ -166,6 +175,22 @@ fn load_default_bridges(tor_binary_path: &Path) -> Vec<String> {
             Vec::new()
         }
     }
+}
+
+/// Checks user-supplied bridge lines: at least one, and each starting with a transport lyrebird
+/// provides or with the `IP:PORT` / `[IPv6]:PORT` address of a vanilla bridge.
+fn validate_custom_bridges(bridges: &[String]) -> Result<(), Error> {
+    if bridges.is_empty() {
+        return Err(anyhow!("Custom Tor bridges need at least one bridge line"));
+    }
+    for line in bridges {
+        let token = line.split_whitespace().next().unwrap_or_default();
+        let known_transport = matches!(token, "obfs4" | "snowflake" | "webtunnel" | "meek_lite");
+        if !known_transport && token.parse::<SocketAddr>().is_err() {
+            return Err(anyhow!("Invalid Tor bridge line: {line}"));
+        }
+    }
+    Ok(())
 }
 
 pub(crate) struct TorAdapter {
@@ -275,6 +300,16 @@ impl TorAdapter {
         // (`&#43;` instead of `+`), which Tor cannot use. Repair them on load;
         // load_or_create_config writes the repaired config back to disk.
         conf.bridges = normalize_bridges(conf.bridges);
+        // Before version 2 there was no bridge type: saved lines were the user's own bridges,
+        // and an empty list meant the bundle's defaults.
+        if conf.version < 2 {
+            conf.bridge_type = if conf.bridges.is_empty() {
+                BridgeType::Obfs4
+            } else {
+                BridgeType::Custom
+            };
+            conf.version = 2;
+        }
 
         self.active_control_port
             .store(conf.control_port, Ordering::Relaxed);
@@ -300,6 +335,9 @@ impl TorAdapter {
 
     pub async fn set_tor_config(&mut self, mut config: TorConfig) -> Result<TorConfig, Error> {
         config.bridges = normalize_bridges(config.bridges);
+        if config.use_bridges && config.bridge_type == BridgeType::Custom {
+            validate_custom_bridges(&config.bridges)?;
+        }
         self.active_control_port
             .store(config.control_port, Ordering::Relaxed);
         self.config = config.clone();
@@ -438,11 +476,9 @@ impl ProcessAdapter for TorAdapter {
                 "obfs4,snowflake,webtunnel,meek_lite exec {} managed",
                 convert_to_string(lyrebird_path)?
             ));
-            // The user's bridges when they configured any, otherwise the bundle's defaults.
-            let bridges = if self.config.bridges.is_empty() {
-                load_default_bridges(&binary_version_path)
-            } else {
-                self.config.bridges.clone()
+            let bridges = match self.config.bridge_type {
+                BridgeType::Custom => self.config.bridges.clone(),
+                built_in => load_default_bridges(&binary_version_path, built_in),
             };
             for bridge in bridges {
                 args.push("--Bridge".to_string());
@@ -566,23 +602,38 @@ impl StatusMonitor for TorStatusMonitor {
     }
 }
 
+/// Which bridges Tor uses: one of the bundle's built-in sets, or the user's own lines.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BridgeType {
+    #[default]
+    Obfs4,
+    Snowflake,
+    Meek,
+    Custom,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TorConfig {
     #[serde(default)]
     version: u16,
     control_port: u16,
     use_bridges: bool,
+    /// Custom bridge lines. Kept while a built-in type is selected.
     bridges: Vec<String>,
+    #[serde(default)]
+    bridge_type: BridgeType,
 }
 
 impl Default for TorConfig {
     fn default() -> Self {
         // let port = network_utils::get_free_port().unwrap_or(9061);
         TorConfig {
-            version: 1,
+            version: 2,
             control_port: 0,
             use_bridges: false,
             bridges: Vec::new(),
+            bridge_type: BridgeType::Obfs4,
         }
     }
 }
@@ -1215,36 +1266,37 @@ mod tests {
     }"#;
 
     #[test]
-    fn test_parse_default_bridges_reads_only_bridge_lines() {
-        let mut bridges =
-            parse_default_bridges(PT_CONFIG_FIXTURE.as_bytes()).expect("fixture parses");
-        bridges.sort();
+    fn test_parse_default_bridges_returns_only_selected_type_lines() {
+        let parse = |bridge_type| {
+            parse_default_bridges(PT_CONFIG_FIXTURE.as_bytes(), bridge_type)
+                .expect("fixture parses")
+        };
         assert_eq!(
-            bridges,
-            vec![
-                "meek_lite 192.0.2.20:80 url=https://example.org front=example.net",
-                "obfs4 192.0.2.1:443 AAAA cert=ab+cd iat-mode=0",
-                "snowflake 192.0.2.3:80 BBBB fingerprint=BBBB url=https://example.com/",
-            ]
+            parse(BridgeType::Obfs4),
+            vec!["obfs4 192.0.2.1:443 AAAA cert=ab+cd iat-mode=0"]
         );
-        assert!(
-            !bridges
-                .iter()
-                .any(|line| line.contains("exec") || line.contains("ClientTransportPlugin"))
+        assert_eq!(
+            parse(BridgeType::Snowflake),
+            vec!["snowflake 192.0.2.3:80 BBBB fingerprint=BBBB url=https://example.com/"]
         );
+        assert_eq!(
+            parse(BridgeType::Meek),
+            vec!["meek_lite 192.0.2.20:80 url=https://example.org front=example.net"]
+        );
+        assert!(parse(BridgeType::Custom).is_empty());
     }
 
     #[test]
     fn test_parse_default_bridges_malformed_json_rejects() {
-        assert!(parse_default_bridges(b"{\"bridges\": 3}").is_err());
-        assert!(parse_default_bridges(b"not json").is_err());
+        assert!(parse_default_bridges(b"{\"bridges\": 3}", BridgeType::Obfs4).is_err());
+        assert!(parse_default_bridges(b"not json", BridgeType::Obfs4).is_err());
     }
 
     #[test]
     fn test_load_default_bridges_missing_file_returns_empty() {
         let temp = tempfile::tempdir().expect("tempdir");
         let tor_path = tor_cache_fixture(temp.path(), None);
-        assert!(load_default_bridges(&tor_path).is_empty());
+        assert!(load_default_bridges(&tor_path, BridgeType::Obfs4).is_empty());
     }
 
     #[test]
@@ -1252,7 +1304,224 @@ mod tests {
         // Well-formed bridges, but not the pinned bytes: nothing from it may be used.
         let temp = tempfile::tempdir().expect("tempdir");
         let tor_path = tor_cache_fixture(temp.path(), Some(PT_CONFIG_FIXTURE));
-        assert!(load_default_bridges(&tor_path).is_empty());
+        assert!(load_default_bridges(&tor_path, BridgeType::Snowflake).is_empty());
+    }
+
+    #[test]
+    fn test_apply_loaded_config_v1_with_bridges_migrates_to_custom() {
+        let (tx, _rx) = watch::channel(TorStatus::default());
+        let mut adapter = TorAdapter::new(tx);
+        adapter.apply_loaded_config(format!(
+            r#"{{"version":1,"control_port":0,"use_bridges":true,"bridges":["{SNOWFLAKE_BRIDGE}"]}}"#
+        ));
+        assert_eq!(adapter.config.bridge_type, BridgeType::Custom);
+        assert_eq!(adapter.config.bridges, vec![SNOWFLAKE_BRIDGE]);
+        assert_eq!(adapter.config.version, 2);
+    }
+
+    #[test]
+    fn test_apply_loaded_config_v1_without_bridges_migrates_to_obfs4() {
+        let (tx, _rx) = watch::channel(TorStatus::default());
+        let mut adapter = TorAdapter::new(tx);
+        adapter.apply_loaded_config(
+            r#"{"version":1,"control_port":0,"use_bridges":true,"bridges":["  "]}"#.to_string(),
+        );
+        assert_eq!(adapter.config.bridge_type, BridgeType::Obfs4);
+        assert!(adapter.config.bridges.is_empty());
+        assert_eq!(adapter.config.version, 2);
+    }
+
+    #[test]
+    fn test_apply_loaded_config_v2_keeps_saved_type_and_custom_lines() {
+        let (tx, _rx) = watch::channel(TorStatus::default());
+        let mut adapter = TorAdapter::new(tx);
+        adapter.apply_loaded_config(format!(
+            r#"{{"version":2,"control_port":0,"use_bridges":true,"bridges":["{SNOWFLAKE_BRIDGE}"],"bridge_type":"meek"}}"#
+        ));
+        assert_eq!(adapter.config.bridge_type, BridgeType::Meek);
+        assert_eq!(adapter.config.bridges, vec![SNOWFLAKE_BRIDGE]);
+    }
+
+    #[tokio::test]
+    async fn test_load_or_create_config_writes_migrated_config_back() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let file = temp.path().join("tor_config.json");
+        std::fs::write(
+            &file,
+            format!(
+                r#"{{"version":1,"control_port":0,"use_bridges":true,"bridges":["{WEBTUNNEL_BRIDGE}"]}}"#
+            ),
+        )
+        .expect("write v1 config");
+        let (tx, _rx) = watch::channel(TorStatus::default());
+        let mut adapter = TorAdapter::new(tx);
+        adapter
+            .load_or_create_config(temp.path().to_path_buf())
+            .await
+            .expect("load config");
+        let saved: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&file).expect("read config"))
+                .expect("json");
+        assert_eq!(saved["bridge_type"], "custom");
+        assert_eq!(saved["version"], 2);
+        assert_eq!(saved["bridges"], serde_json::json!([WEBTUNNEL_BRIDGE]));
+    }
+
+    #[tokio::test]
+    async fn test_set_tor_config_switching_types_keeps_custom_lines() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let (tx, _rx) = watch::channel(TorStatus::default());
+        let mut adapter = TorAdapter::new(tx);
+        adapter
+            .load_or_create_config(temp.path().to_path_buf())
+            .await
+            .expect("create config");
+        let mut config = adapter.get_tor_config();
+        config.use_bridges = true;
+        config.bridge_type = BridgeType::Custom;
+        config.bridges = vec![SNOWFLAKE_BRIDGE.to_string()];
+        adapter
+            .set_tor_config(config.clone())
+            .await
+            .expect("save custom");
+        config.bridge_type = BridgeType::Snowflake;
+        adapter
+            .set_tor_config(config.clone())
+            .await
+            .expect("save built-in");
+        config.bridge_type = BridgeType::Custom;
+        adapter.set_tor_config(config).await.expect("save custom");
+
+        let (tx, _rx) = watch::channel(TorStatus::default());
+        let mut reloaded = TorAdapter::new(tx);
+        reloaded
+            .load_or_create_config(temp.path().to_path_buf())
+            .await
+            .expect("reload config");
+        assert_eq!(reloaded.config.bridge_type, BridgeType::Custom);
+        assert_eq!(reloaded.config.bridges, vec![SNOWFLAKE_BRIDGE]);
+    }
+
+    #[test]
+    fn test_validate_custom_bridges_accepts_known_transports_and_addresses() {
+        let lines = [
+            "obfs4 192.0.2.1:443 AAAA cert=ab+cd iat-mode=0",
+            SNOWFLAKE_BRIDGE,
+            WEBTUNNEL_BRIDGE,
+            "meek_lite 192.0.2.20:80 url=https://example.org front=example.net",
+            "192.0.2.5:9001 0123456789ABCDEF0123456789ABCDEF01234567",
+            "[2001:db8::5]:9001",
+        ];
+        for line in lines {
+            assert!(
+                validate_custom_bridges(&[line.to_string()]).is_ok(),
+                "should accept {line:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_validate_custom_bridges_rejects_empty_and_unknown_lines() {
+        assert!(validate_custom_bridges(&[]).is_err());
+        for line in [
+            "meek 192.0.2.20:80",
+            "scramblesuit 192.0.2.1:443",
+            "obfs4x 192.0.2.1:443",
+            "example.com:443",
+            "192.0.2.5",
+            "256.0.2.5:9001",
+            "2001:db8::5:9001",
+            "hello",
+        ] {
+            assert!(
+                validate_custom_bridges(&[WEBTUNNEL_BRIDGE.to_string(), line.to_string()]).is_err(),
+                "should reject {line:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn test_set_tor_config_invalid_custom_bridges_errors_and_saves_nothing() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let file = temp.path().join("tor_config.json");
+        let (tx, _rx) = watch::channel(TorStatus::default());
+        let mut adapter = TorAdapter::new(tx);
+        adapter
+            .load_or_create_config(temp.path().to_path_buf())
+            .await
+            .expect("create config");
+        let before = std::fs::read_to_string(&file).expect("read config");
+        for bridges in [
+            vec!["  ".to_string()],
+            vec!["bogus 192.0.2.1:443".to_string()],
+        ] {
+            let mut config = adapter.get_tor_config();
+            config.use_bridges = true;
+            config.bridge_type = BridgeType::Custom;
+            config.bridges = bridges;
+            assert!(adapter.set_tor_config(config).await.is_err());
+        }
+        assert_eq!(std::fs::read_to_string(&file).expect("read config"), before);
+        assert_eq!(adapter.config.bridge_type, BridgeType::Obfs4);
+        assert!(adapter.config.bridges.is_empty());
+    }
+
+    #[tokio::test]
+    async fn test_set_tor_config_built_in_type_skips_custom_line_check() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let (tx, _rx) = watch::channel(TorStatus::default());
+        let mut adapter = TorAdapter::new(tx);
+        adapter
+            .load_or_create_config(temp.path().to_path_buf())
+            .await
+            .expect("create config");
+        let mut config = adapter.get_tor_config();
+        config.use_bridges = true;
+        config.bridge_type = BridgeType::Meek;
+        assert!(adapter.set_tor_config(config).await.is_ok());
+    }
+
+    #[test]
+    fn test_tor_config_bridge_type_round_trips_lowercase() {
+        for (bridge_type, name) in [
+            (BridgeType::Obfs4, "obfs4"),
+            (BridgeType::Snowflake, "snowflake"),
+            (BridgeType::Meek, "meek"),
+            (BridgeType::Custom, "custom"),
+        ] {
+            let config = TorConfig {
+                bridge_type,
+                ..TorConfig::default()
+            };
+            let json = serde_json::to_value(&config).expect("serialize");
+            assert_eq!(json["bridge_type"], name);
+            let back: TorConfig = serde_json::from_value(json).expect("deserialize");
+            assert_eq!(back.bridge_type, bridge_type);
+        }
+    }
+
+    #[test]
+    fn test_spawn_with_built_in_type_never_passes_custom_lines() {
+        // The fixture is not the pinned file, so the built-in lines are unavailable too.
+        let temp = tempfile::tempdir().expect("tempdir");
+        let tor_path = tor_cache_fixture(temp.path(), Some(PT_CONFIG_FIXTURE));
+        let (tx, _rx) = watch::channel(TorStatus::default());
+        let mut adapter = TorAdapter::new(tx);
+        adapter.config.use_bridges = true;
+        adapter.config.bridge_type = BridgeType::Snowflake;
+        adapter.config.bridges = vec![SNOWFLAKE_BRIDGE.to_string()];
+        let (process, _) = adapter
+            .spawn_inner(
+                temp.path().to_path_buf(),
+                temp.path().to_path_buf(),
+                temp.path().to_path_buf(),
+                tor_path,
+                false,
+            )
+            .expect("spawn args build");
+        let args = &process.startup_spec.args;
+        assert!(flag_values(args, "--Bridge").is_empty());
+        assert!(args.windows(2).any(|pair| pair == ["--UseBridges", "1"]));
     }
 
     #[test]
@@ -1262,6 +1531,7 @@ mod tests {
         let (tx, _rx) = watch::channel(TorStatus::default());
         let mut adapter = TorAdapter::new(tx);
         adapter.config.use_bridges = true;
+        adapter.config.bridge_type = BridgeType::Custom;
         adapter.config.bridges = vec![SNOWFLAKE_BRIDGE.to_string(), WEBTUNNEL_BRIDGE.to_string()];
         let (process, _) = adapter
             .spawn_inner(

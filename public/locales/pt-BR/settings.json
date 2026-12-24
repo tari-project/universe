@@ -31,7 +31,6 @@
   "debug-info": "Depurar",
   "disconnect": "Desconectar do Airdrop",
   "errors": {
-    "fetch-tor-bridges": "Falha ao buscar pontes Tor. Verifique sua conexão com a internet ou tente novamente mais tarde.",
     "invalid-bridge": "A configuração da ponte é inválida",
     "invalid-control-port": "A configuração da Porta de Controle é inválida"
   },
