@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { ClipboardIcon, ClipboardText, Container, ContentContainer, TextContainer, Title } from './styles';
 import { useTranslation } from 'react-i18next';
 import { readClipboardText } from '@app/utils/clipboard';
@@ -14,35 +14,52 @@ export const ClipboardViewer: React.FC<ClipboardViewerProps> = ({ handlePaste })
 
     const { validateAddress } = useValidateTariAddress();
 
+    const inFlight = useRef(false);
+    const mounted = useRef(false);
+    const cache = useRef<{ text: string; valid: boolean; retryAt: number } | null>(null);
+
     useEffect(() => {
+        mounted.current = true;
         const readClipboard = async () => {
+            if (inFlight.current) return;
+            inFlight.current = true;
             try {
                 const text = await readClipboardText();
-                if (text) {
-                    const isValidAddress = await validateAddress(text);
-                    setClipboardText(isValidAddress ? text : undefined);
+                if (!mounted.current) return;
+                const cached = cache.current;
+                if (cached && cached.text === text) {
+                    if (cached.valid) return setClipboardText(text);
+                    if (performance.now() < cached.retryAt) return;
                 }
-            } catch (err) {
-                console.error('Unable to read clipboard: ' + err);
+                cache.current = null;
                 setClipboardText(undefined);
+                if (!text) return;
+                const valid = await validateAddress(text);
+                if (!mounted.current) return;
+                cache.current = { text, valid, retryAt: performance.now() + 10000 };
+                if (valid) setClipboardText(text);
+            } catch {
+                if (mounted.current) setClipboardText(undefined);
+            } finally {
+                inFlight.current = false;
             }
         };
 
         void readClipboard();
 
-        // Poll clipboard every 1 second to check for changes
         const interval = setInterval(readClipboard, 1000);
 
-        return () => clearInterval(interval);
+        return () => {
+            mounted.current = false;
+            clearInterval(interval);
+        };
     }, [validateAddress]);
 
     return clipboardText?.length ? (
         <Container>
-            <ClipboardIcon
-                src="/assets/img/copy-clipboard.svg"
-                alt="Clipboard"
-                onClick={() => handlePaste(clipboardText)}
-            />
+            <button type="button" onClick={() => handlePaste(clipboardText)} aria-label={t('paste-from-clipboard')}>
+                <ClipboardIcon src="/assets/img/copy-clipboard.svg" alt="" />
+            </button>
             <ContentContainer>
                 <Title>{t('paste-from-clipboard')}</Title>
                 <TextContainer>

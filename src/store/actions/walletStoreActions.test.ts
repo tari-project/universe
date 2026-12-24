@@ -1,5 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { invoke } from '@tauri-apps/api/core';
+import { queryClient } from '@app/App/queryClient';
+import * as security from '../useSecurityStore';
 
 vi.mock('@tauri-apps/api/window', () => ({
     getCurrentWindow: vi.fn(() => ({ onCloseRequested: vi.fn(), listen: vi.fn() })),
@@ -12,7 +14,7 @@ import {
     TransactionSource,
 } from '@app/types/app-status.ts';
 import { initialState, useWalletStore } from '../useWalletStore';
-import { handleWalletTransactionsFound, importSeedWords } from './walletStoreActions';
+import { handleWalletTransactionsFound, importSeedWords, setWalletBalance } from './walletStoreActions';
 
 function makeTransaction(id: number): DisplayedTransaction {
     return {
@@ -74,4 +76,18 @@ describe('importSeedWords', () => {
         await handleWalletTransactionsFound([walletA]);
         expect(useWalletStore.getState().wallet_transactions).toEqual([walletA]);
     });
+});
+
+it('test_wallet_balance_keeps_security_without_explorer_invalidation', async ({ onTestFinished }) => {
+    onTestFinished(() => {
+        vi.restoreAllMocks();
+    });
+    useWalletStore.setState({ ...initialState });
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries').mockResolvedValue();
+    const enforce = vi.spyOn(security, 'enforceMandatoryWalletSecurity');
+    const balance = { available: 123, total: 123, locked: 0, unconfirmed: 0 };
+    await setWalletBalance(balance);
+    expect(useWalletStore.getState().account_balance).toEqual(balance);
+    expect(enforce).toHaveBeenCalledTimes(1);
+    expect(invalidate).not.toHaveBeenCalled();
 });

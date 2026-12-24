@@ -106,11 +106,12 @@ export const handleMcpTransactionResult = (payload: { request_id: string; succes
     // by the send modal that started them.
     if (!payload.request_id.startsWith('mcp_tx_')) return;
 
+    const isCurrent = useMcpStore.getState().pendingTransaction?.request_id === payload.request_id;
     if (payload.success) {
-        setMcpTxStatus('completed');
+        if (isCurrent) setMcpTxStatus('completed');
         addToast({ title: 'MCP Transaction Sent', type: 'success' });
     } else {
-        setMcpPendingTransaction(null);
-        addToast({ title: 'MCP Transaction Failed', text: payload.error ?? 'Unknown error', type: 'error' });
+        if (isCurrent) setMcpPendingTransaction(null);
+        addToast({ title: 'MCP Transaction Failed', type: 'error' });
     }
 };

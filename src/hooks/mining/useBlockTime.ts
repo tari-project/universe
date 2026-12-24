@@ -1,45 +1,34 @@
-// the sauce of truth for all block time fmts
-
-import { useEffect, useState } from 'react';
-import calculateTimeSince, { TimeSince } from '@app/utils/calculateTimeSince.ts';
+import { fmtTimeUnit } from '@app/utils/formatters';
+import { useSyncExternalStore } from 'react';
+import calculateTimeSince from '@app/utils/calculateTimeSince.ts';
 import { useBlockTip } from '@app/hooks/mining/useBlockTip.ts';
+
+let now = Date.now();
+let timer: ReturnType<typeof setInterval>;
+const listeners = new Set<() => void>();
+function subscribe(listener: () => void) {
+    listeners.add(listener);
+    if (listeners.size === 1) {
+        now = Date.now();
+        timer = setInterval(() => {
+            now = Date.now();
+            listeners.forEach((notify) => notify());
+        }, 1000);
+    }
+    return () => {
+        listeners.delete(listener);
+        if (!listeners.size) clearInterval(timer);
+    };
+}
+const getSnapshot = () => now;
 
 export default function useBlockTime() {
     const { data } = useBlockTip();
-
-    const [currentTimeShort, setCurrentTimeShort] = useState('00:00');
-    const [currentTimeParts, setCurrentTimeParts] = useState<TimeSince>();
-    const [seconds, setSeconds] = useState(0);
-
-    useEffect(() => {
-        if (data && data.timestamp) {
-            const startTime = new Date(data.timestamp * 1000).getTime();
-            const now = Date.now();
-            const elapsedSeconds = Math.floor((now - startTime) / 1000);
-            setSeconds(elapsedSeconds);
-        }
-    }, [data]);
-
-    useEffect(() => {
-        const timer = setInterval(() => {
-            setSeconds((prevSeconds) => prevSeconds + 1);
-        }, 1000);
-
-        return () => clearInterval(timer);
-    }, []);
-
-    useEffect(() => {
-        const minutes = Math.floor(seconds / 60);
-        const remainingSeconds = seconds % 60;
-        const formattedTime = `${minutes.toString().padStart(2, '0')}:${remainingSeconds.toString().padStart(2, '0')}`;
-        setCurrentTimeShort(formattedTime);
-    }, [seconds]);
-
-    useEffect(() => {
-        if (!data?.timestamp) return;
-        const now = new Date().getTime();
-        setCurrentTimeParts(calculateTimeSince(Number(data?.timestamp), now));
-    }, [data?.timestamp, seconds]);
-
+    const currentTime = useSyncExternalStore(subscribe, getSnapshot);
+    const tip = Number(data?.timestamp);
+    const timestamp = tip > 0 && tip <= currentTime / 1000 ? tip : currentTime / 1000;
+    const seconds = Math.max(0, Math.floor((currentTime - timestamp * 1000) / 1000));
+    const currentTimeShort = `${fmtTimeUnit(Math.floor(seconds / 60))}:${fmtTimeUnit(seconds % 60)}`;
+    const currentTimeParts = calculateTimeSince(timestamp, currentTime);
     return { currentTimeParts, currentTimeShort };
 }
