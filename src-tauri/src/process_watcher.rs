@@ -57,6 +57,8 @@ pub(crate) struct ProcessWatcherStats {
     /// startup grace period only covers a process that has not come up yet;
     /// one that came up and then wedged is restarted without waiting it out.
     pub healthy_since_start: bool,
+    /// Latest exact health result for the current child, cleared while probing or restarting.
+    pub current_health: Option<HealthStatus>,
 }
 
 pub struct ProcessWatcher<TAdapter: ProcessAdapter> {
@@ -64,8 +66,10 @@ pub struct ProcessWatcher<TAdapter: ProcessAdapter> {
     watcher_task: Option<JoinHandle<Result<i32, anyhow::Error>>>,
     internal_shutdown: Shutdown,
     pub poll_time: tokio::time::Duration,
-    /// Health timeout should always be less than poll time otherwise you will have overlapping calls
+    /// Steady-state health probes normally finish before the next poll.
     pub health_timeout: tokio::time::Duration,
+    /// Optional faster polling until the current child first reports Healthy.
+    pub startup_poll_time: Option<tokio::time::Duration>,
     pub expected_startup_time: tokio::time::Duration,
     pub(crate) status_monitor: Option<TAdapter::StatusMonitor>,
     pub stop_on_exit_codes: Vec<i32>,
@@ -81,6 +85,7 @@ impl<TAdapter: ProcessAdapter> ProcessWatcher<TAdapter> {
             internal_shutdown: Shutdown::new(),
             poll_time: tokio::time::Duration::from_secs(5),
             health_timeout: tokio::time::Duration::from_secs(4),
+            startup_poll_time: None,
             expected_startup_time: tokio::time::Duration::from_secs(20),
             status_monitor: None,
             stop_on_exit_codes: Vec::new(),
@@ -127,11 +132,14 @@ impl<TAdapter: ProcessAdapter> ProcessWatcher<TAdapter> {
         self.kill_previous_instances(base_path.clone(), &binary_path)
             .await?;
 
+        self.stats_broadcast
+            .send_replace(ProcessWatcherStats::default());
         self.internal_shutdown = Shutdown::new();
         let mut inner_shutdown = self.internal_shutdown.to_signal();
 
         let poll_time = self.poll_time;
         let health_timeout = self.health_timeout;
+        let startup_poll_time = self.startup_poll_time;
 
         let mut data_dir_path = base_path.clone();
         if self.adapter.name() == "local_minotari_node"
@@ -185,6 +193,8 @@ impl<TAdapter: ProcessAdapter> ProcessWatcher<TAdapter> {
                           return child.stop().await;
                       }
                       _ = watch_timer.tick() => {
+                        stats.current_health = None;
+                        stats_broadcast.send_replace(stats.clone());
                         let status_monitor3 = status_monitor2.clone();
 
                         if let Some(exit_code) = do_health_check(
@@ -209,6 +219,11 @@ impl<TAdapter: ProcessAdapter> ProcessWatcher<TAdapter> {
 
                 }
                 stats_broadcast.send_replace(stats.clone());
+                let delay = next_poll_time(poll_time, startup_poll_time, stats.healthy_since_start);
+                if delay != poll_time {
+                    // Override only the next tick so steady probes keep their start-to-start cadence.
+                    watch_timer.reset_after(delay);
+                }
             }
         }));
         Ok(())
@@ -227,15 +242,28 @@ impl<TAdapter: ProcessAdapter> ProcessWatcher<TAdapter> {
         self.adapter.pid_file_exisits(base_path)
     }
 
-    pub async fn wait_ready(&self) -> Result<(), anyhow::Error> {
-        if let Some(ref task) = self.watcher_task
-            && task.is_finished()
-        {
-            //let exit_code = task.await??;
-
-            return Err(anyhow::anyhow!("Process watcher task has already finished"));
+    #[cfg(test)]
+    pub(crate) fn set_test_task(&mut self, task: JoinHandle<Result<i32, anyhow::Error>>) {
+        if let Some(previous) = self.watcher_task.replace(task) {
+            previous.abort();
         }
+    }
+
+    pub fn ensure_running(&self) -> Result<(), anyhow::Error> {
+        anyhow::ensure!(
+            self.is_running(),
+            "Process watcher is missing or has finished"
+        );
         Ok(())
+    }
+
+    pub(crate) async fn running_health(&mut self) -> Result<Option<HealthStatus>, anyhow::Error> {
+        if let Err(error) = self.ensure_running() {
+            // Collect the failed task here so its error can't abort the next start.
+            self.stop().await?;
+            return Err(error);
+        }
+        Ok(self.stats_broadcast.borrow().current_health.clone())
     }
 
     pub async fn stop(&mut self) -> Result<i32, anyhow::Error> {
@@ -247,6 +275,18 @@ impl<TAdapter: ProcessAdapter> ProcessWatcher<TAdapter> {
             return Ok(exit_code);
         }
         Ok(0)
+    }
+}
+
+fn next_poll_time(
+    poll_time: Duration,
+    startup_poll_time: Option<Duration>,
+    healthy_since_start: bool,
+) -> Duration {
+    if healthy_since_start {
+        poll_time
+    } else {
+        startup_poll_time.unwrap_or(poll_time)
     }
 }
 
@@ -274,6 +314,7 @@ pub(crate) async fn do_health_check<
     let mut is_initializing = false;
     let mut ping_failed = false;
 
+    stats.current_health = None;
     stats.total_health_checks += 1;
     let health_timer = Instant::now();
     if child.ping() {
@@ -282,15 +323,17 @@ pub(crate) async fn do_health_check<
         let current_uptime = uptime.elapsed();
 
         let (current_status, reason) = match select! {
+            biased;
+            _ = inner_shutdown2.wait() => return Ok(None),
+            _ = app_shutdown2.wait() => return Ok(None),
             r = status_monitor3.check_health(current_uptime, health_timeout) => r,
-            _ = inner_shutdown2.wait() => HealthStatus::Healthy,
-            _ = app_shutdown2.wait() => HealthStatus::Healthy
         } {
             HealthStatus::WarningWithReason(r) => (HealthStatus::Warning, r),
             HealthStatus::UnhealthyWithReason(r) => (HealthStatus::Unhealthy, r),
             other => (other, String::new()),
         };
         stats.last_failure_reason = reason;
+        stats.current_health = Some(current_status.clone());
 
         match current_status {
             HealthStatus::Healthy => {
@@ -416,6 +459,7 @@ async fn handle_unhealthy_restart<
         warn!(target: LOG_TARGET_STATUSES, "Restarting {name} after health check failure");
         *uptime = Instant::now();
         stats.healthy_since_start = false;
+        stats.current_health = None;
         stats.num_restarts += 1;
         // Adapters reach back into their manager from here, and a manager lock is usually already
         // held by whoever triggered the shutdown (stopping or switching miners). Race the call
@@ -455,4 +499,41 @@ async fn handle_unhealthy_restart<
         *duration_since_last_healthy_status += unhealthy_timer.elapsed();
     }
     Ok(None)
+}
+
+#[cfg(test)]
+mod readiness_tests {
+    use super::*;
+    use crate::mm_proxy_adapter::MergeMiningProxyAdapter;
+
+    #[test]
+    fn test_startup_poll_cadence_returns_to_steady_state_after_health() {
+        let steady = Duration::from_secs(30);
+        let startup = Duration::from_secs(1);
+        assert_eq!(next_poll_time(steady, Some(startup), false), startup);
+        assert_eq!(next_poll_time(steady, Some(startup), true), steady);
+        assert_eq!(next_poll_time(steady, None, false), steady);
+    }
+
+    #[tokio::test]
+    async fn test_readiness_collects_failed_task_before_retry() {
+        let (tx, _) = watch::channel(ProcessWatcherStats::default());
+        let mut watcher = ProcessWatcher::new(MergeMiningProxyAdapter::new(), tx);
+        watcher.set_test_task(tokio::spawn(async { anyhow::bail!("child failed") }));
+        while watcher.is_running() {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(
+            watcher.running_health().await.unwrap_err().to_string(),
+            "child failed"
+        );
+        assert!(watcher.watcher_task.is_none());
+    }
+
+    #[tokio::test]
+    async fn test_readiness_missing_watcher_returns_error() {
+        let (tx, _) = watch::channel(ProcessWatcherStats::default());
+        let watcher = ProcessWatcher::new(MergeMiningProxyAdapter::new(), tx);
+        assert!(watcher.ensure_running().is_err());
+    }
 }

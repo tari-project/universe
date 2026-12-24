@@ -22,17 +22,17 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::Duration;
 
 use anyhow::anyhow;
 use log::info;
 use tari_common_types::tari_address::TariAddress;
+use tari_shutdown::ShutdownSignal;
 use tokio::sync::RwLock;
-use tokio::time::sleep;
 
 use crate::mm_proxy_adapter::{MergeMiningProxyAdapter, MergeMiningProxyConfig};
 use crate::port_allocator::PortAllocator;
-use crate::process_adapter::{HealthStatus, StatusMonitor};
+use crate::process_adapter::HealthStatus;
 use crate::process_stats_collector::ProcessStatsCollectorBuilder;
 use crate::process_watcher::ProcessWatcher;
 use crate::tasks_tracker::TasksTrackers;
@@ -86,6 +86,7 @@ impl MmProxyManager {
             ProcessWatcher::new(sidecar_adapter, stats_collector.take_mm_proxy());
         process_watcher.health_timeout = std::time::Duration::from_secs(28);
         process_watcher.poll_time = std::time::Duration::from_secs(30);
+        process_watcher.startup_poll_time = Some(Duration::from_secs(1));
         process_watcher.expected_startup_time = std::time::Duration::from_secs(120);
 
         Self {
@@ -130,28 +131,38 @@ impl MmProxyManager {
     }
 
     pub async fn wait_ready(&self) -> Result<(), anyhow::Error> {
-        let lock = self.watcher.read().await;
-        let start_time = Instant::now();
-        for i in 0..90 {
-            if lock.is_running()
-                && let Some(status) = lock.status_monitor.as_ref()
+        let shutdown = TasksTrackers::current().cpu_mining_phase.get_signal().await;
+        self.wait_ready_with_shutdown(shutdown).await
+    }
+
+    async fn wait_ready_with_shutdown(
+        &self,
+        mut shutdown: ShutdownSignal,
+    ) -> Result<(), anyhow::Error> {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(90);
+        loop {
             {
-                if status
-                    // Not sure what timeout to use
-                    .check_health(start_time.elapsed(), std::time::Duration::from_secs(10))
-                    .await
-                    == HealthStatus::Healthy
-                {
+                let mut watcher = tokio::select! {
+                    biased;
+                    _ = shutdown.wait() => return Ok(()),
+                    _ = tokio::time::sleep_until(deadline) => return Err(anyhow!("MM proxy did not start in 90sec")),
+                    watcher = self.watcher.write() => watcher,
+                };
+                if shutdown.is_triggered() {
+                    return Ok(());
+                }
+                if watcher.running_health().await? == Some(HealthStatus::Healthy) {
                     info!(target: LOG_TARGET_STATUSES, "MM proxy is healthy");
                     return Ok(());
-                } else {
-                    info!(target: LOG_TARGET_STATUSES, "Waiting for mmproxy to be healthy... {}/90", i + 1);
                 }
             }
-            info!(target: LOG_TARGET_STATUSES, "Waiting for mmproxy to start... {}/90", i + 1);
-            sleep(std::time::Duration::from_secs(1)).await;
+            tokio::select! {
+                biased;
+                _ = shutdown.wait() => return Ok(()),
+                _ = tokio::time::sleep_until(deadline) => return Err(anyhow!("MM proxy did not start in 90sec")),
+                _ = tokio::time::sleep(Duration::from_millis(100)) => {}
+            }
         }
-        Err(anyhow!("MM proxy did not start in 90sec"))
     }
 
     pub async fn get_port(&self) -> u16 {
@@ -184,5 +195,96 @@ impl MmProxyManager {
     pub async fn is_pid_file_exists(&self, base_path: PathBuf) -> bool {
         let lock = self.watcher.read().await;
         lock.is_pid_file_exists(base_path)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::process_watcher::ProcessWatcherStats;
+    use tari_shutdown::Shutdown;
+    use tokio::sync::watch;
+
+    #[tokio::test]
+    async fn test_readiness_missing_proxy_watcher_fails_promptly() {
+        let manager = MmProxyManager::new(&mut ProcessStatsCollectorBuilder::new());
+        let result = tokio::time::timeout(Duration::from_millis(100), manager.wait_ready())
+            .await
+            .expect("missing watcher must fail promptly");
+        assert!(result.is_err());
+    }
+
+    fn manager(health: Option<HealthStatus>) -> MmProxyManager {
+        let (stats, _) = watch::channel(ProcessWatcherStats {
+            current_health: health,
+            healthy_since_start: true,
+            ..Default::default()
+        });
+        let mut watcher = ProcessWatcher::new(MergeMiningProxyAdapter::new(), stats);
+        watcher.set_test_task(tokio::spawn(std::future::pending()));
+        MmProxyManager {
+            watcher: Arc::new(RwLock::new(watcher)),
+            start_config: Arc::new(RwLock::new(None)),
+        }
+    }
+
+    #[tokio::test]
+    async fn test_readiness_proxy_exact_healthy_succeeds_without_monitor_rpc() {
+        let manager = manager(Some(HealthStatus::Healthy));
+        let shutdown = Shutdown::new();
+        manager
+            .wait_ready_with_shutdown(shutdown.to_signal())
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_readiness_proxy_nonhealthy_and_stale_status_waits() {
+        for health in [
+            None,
+            Some(HealthStatus::Warning),
+            Some(HealthStatus::Initializing),
+            Some(HealthStatus::Unhealthy),
+        ] {
+            let manager = manager(health);
+            let shutdown = Shutdown::new();
+            assert!(
+                tokio::time::timeout(
+                    Duration::from_millis(20),
+                    manager.wait_ready_with_shutdown(shutdown.to_signal())
+                )
+                .await
+                .is_err()
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn test_readiness_proxy_finished_watcher_rejects_healthy() {
+        let manager = manager(Some(HealthStatus::Healthy));
+        manager
+            .watcher
+            .write()
+            .await
+            .set_test_task(tokio::spawn(async { Ok(114) }));
+        while manager.is_running().await {
+            tokio::task::yield_now().await;
+        }
+        let shutdown = Shutdown::new();
+        manager
+            .wait_ready_with_shutdown(shutdown.to_signal())
+            .await
+            .unwrap_err();
+    }
+
+    #[tokio::test]
+    async fn test_readiness_proxy_shutdown_succeeds_without_watcher() {
+        let manager = MmProxyManager::new(&mut ProcessStatsCollectorBuilder::new());
+        let shutdown = Shutdown::new();
+        shutdown.trigger();
+        manager
+            .wait_ready_with_shutdown(shutdown.to_signal())
+            .await
+            .unwrap();
     }
 }
