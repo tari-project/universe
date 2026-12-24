@@ -27,15 +27,20 @@ The backend testing infrastructure provides:
 
 ### Test Distribution
 
-| Module | Tests | Coverage Focus |
-|--------|-------|----------------|
-| `process_watcher` | 12 | Health check state machine |
-| `event_scheduler` | 29 | Cron parsing, duration validation |
-| `setup_manager` | 28 | Phase orchestration, status transitions |
-| `node_manager` | 15 | Node type logic, error handling |
-| `wallet_manager` | 11 | Progress calculation, transaction matching |
-| `internal_wallet` | 6 | Address types, initialization state |
-| Infrastructure | 3 | Mocks and utilities |
+Test files (`git ls-files 'src-tauri/src/**/*_test.rs'` for the current list):
+
+| File | Coverage Focus |
+|------|----------------|
+| `process_watcher_test.rs` | Health check state machine |
+| `event_scheduler_test.rs` | Cron parsing, duration validation |
+| `setup/setup_manager_test.rs` | Phase orchestration, status transitions |
+| `node/node_manager_test.rs` | Node type logic, error handling |
+| `internal_wallet_test.rs` | Address types, initialization state |
+| `configs/*_test.rs` | Config load, migration, recovery |
+| `feedback_test.rs` | Feedback log bundling and scrubbing |
+| `mcp/tools/chain_test.rs` | MCP chain tools |
+| `utils/log_path_scrub_test.rs` | Path scrubbing in logs |
+| `testing/mocks/process_mocks.rs` | Mocks and utilities |
 
 ---
 
@@ -59,8 +64,8 @@ src-tauri/src/
 └── {module}/
     └── *_test.rs               # Module-specific tests
         ├── node/node_manager_test.rs
-        ├── wallet/wallet_manager_test.rs
-        └── setup/setup_manager_test.rs
+        ├── setup/setup_manager_test.rs
+        └── configs/*_test.rs
 ```
 
 ---
@@ -139,7 +144,6 @@ async fn my_test() {
 - `ctx.config_dir` - For configuration files
 - `ctx.data_dir` - For data/state files
 - `ctx.log_dir` - For log files
-- `ctx.root()` - Base temporary directory
 
 ### MockProcessInstance
 
@@ -150,9 +154,8 @@ use crate::testing::mocks::process_mocks::MockProcessInstance;
 
 #[tokio::test]
 async fn test_process_lifecycle() {
-    let mut mock = MockProcessInstance::new()
-        .with_ping_result(true)
-        .with_exit_code(0);
+    // Defaults: ping() is true once started, stop() returns 0
+    let mut mock = MockProcessInstance::new();
     
     let tracker = TaskTracker::new();
     
@@ -328,6 +331,8 @@ impl SomeManager {
 ### All Tests
 
 ```bash
+# process-wrapper must exist first (CI does the same); build.rs copies it into binaries/
+cargo build -p process-wrapper
 cd src-tauri
 cargo test
 ```
@@ -343,7 +348,7 @@ cargo test node_manager
 ### Single Test
 
 ```bash
-cargo test test_healthy_status_resets_warning_count
+cargo test healthy_status_resets_warning_count
 ```
 
 ### With Output
@@ -373,7 +378,7 @@ Some components require external dependencies that aren't yet mockable:
 
 ### 2. gRPC Clients
 
-gRPC clients (`BaseNodeGrpcClient`, `WalletClient`) are mocked at the trait level, not the protocol level. This means:
+gRPC clients (`BaseNodeGrpcClient`, `BaseNodeWalletClient`) are mocked at the trait level, not the protocol level. This means:
 
 - ✅ Business logic is tested
 - ❌ gRPC serialization is not tested

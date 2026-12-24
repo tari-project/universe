@@ -129,8 +129,8 @@ reachable at all.
 ## §8 Wallet Import — automated, runs second-to-last
 
 `98-wallet-import.spec.ts`. Import replaces the active wallet and its
-history, so it runs after every history-dependent test (right after
-`95-security-pin`, before `99-shutdown`). It types `SECOND_WALLET`'s seed
+history, so it runs after every history-dependent test (after
+`95-security-pin` and `96-pin-recovery`, before `99-shutdown`). It types `SECOND_WALLET`'s seed
 words into Settings → Wallet, confirms the "Import new wallet" dialog,
 answers the PIN gate, and asserts the active address switches to the
 imported wallet's — in both the settings field and the Receive modal.
@@ -200,6 +200,7 @@ including setup failures. Swarm stdout is retained under `test-results-l2/`.
 | Claim | `tests-l2/03-claim.spec.ts` | Positive L2 credit no larger than the burn, claim activity |
 | Send | `tests-l2/04-send.spec.ts` | App debit and exact walletd credit |
 | Receive | `tests-l2/05-receive.spec.ts` | Exact app credit from walletd, incoming activity |
+| Convert | `tests-l2/06-convert.spec.ts` | Unshield then shield moves the exact amount between L2 balances |
 
 Files run in numeric order with one worker and no retries. Burn state carries
 to Claim, and Claim funds Send/Receive. Mining advances confirmations through

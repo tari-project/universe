@@ -46,4 +46,4 @@ Additional tests should describe the behavior of the node syncing after waking u
 
 ## Running xmrig miner on laptop on battery power
 
-There seems to be no big differences when mining on laptop that using unplugged to the power (although some laptops have lower efficiency when using battery so hash rate might be lower). There is a [flag](https://xmrig.com/docs/miner/config/misc#pause-on-battery) in xmirg cpu miner that could disable cpu mining altogether while using battery but currently it's not set up.
+There seems to be no big differences when mining on laptop that using unplugged to the power (although some laptops have lower efficiency when using battery so hash rate might be lower). There is a [flag](https://xmrig.com/docs/miner/config/misc#pause-on-battery) in xmrig that could disable CPU mining while on battery. Universe doesn't use that flag: it watches battery status itself (`src-tauri/src/utils/battery_status.rs`) and pauses mining on battery by default. Users can turn that off in settings (the `pause_on_battery_mode` mining config).

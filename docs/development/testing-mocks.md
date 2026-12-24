@@ -56,13 +56,11 @@ pub struct MockProcessInstance {
 }
 ```
 
-### Builder Pattern
+### Defaults
 
-```rust
-let mock = MockProcessInstance::new()
-    .with_ping_result(true)   // ping() returns true
-    .with_exit_code(0);       // stop() returns 0
-```
+`MockProcessInstance::new()` pings healthy once started (`ping_result = true`) and
+`stop()` returns exit code `0`. There are no builder methods; change behaviour with
+`set_ping_result` or by writing the public atomics directly.
 
 ### Dynamic Configuration
 
@@ -144,8 +142,8 @@ async fn test_process_dies() {
 ```rust
 #[tokio::test]
 async fn test_error_exit_code() {
-    let mut mock = MockProcessInstance::new()
-        .with_exit_code(42);
+    let mut mock = MockProcessInstance::new();
+    mock.exit_code.store(42, Ordering::SeqCst);
     
     let tracker = TaskTracker::new();
     mock.start(tracker).await.unwrap();
@@ -167,6 +165,8 @@ Simulates health check responses for process monitoring.
 pub struct MockStatusMonitor {
     pub health_status: Arc<RwLock<HealthStatus>>,
     pub unhealthy_result: Arc<RwLock<HandleUnhealthyResult>>,
+    /// When set, handle_unhealthy() never returns (simulates a hung recovery)
+    pub block_handle_unhealthy: Arc<AtomicBool>,
 }
 ```
 
@@ -175,7 +175,10 @@ pub struct MockStatusMonitor {
 ```rust
 let monitor = MockStatusMonitor::new()
     .with_health_status(HealthStatus::Healthy)
-    .with_unhealthy_result(HandleUnhealthyResult::Continue);
+    .block_handle_unhealthy(); // optional: handle_unhealthy() hangs
+
+// No builder for the unhealthy result; write the field directly
+*monitor.unhealthy_result.write().unwrap() = HandleUnhealthyResult::Continue;
 ```
 
 ### Dynamic Configuration
@@ -207,6 +210,9 @@ impl StatusMonitor for MockStatusMonitor {
         &self,
         _duration_since_last_healthy_status: Duration,
     ) -> Result<HandleUnhealthyResult, anyhow::Error> {
+        if self.block_handle_unhealthy.load(Ordering::SeqCst) {
+            std::future::pending::<()>().await;
+        }
         Ok(self.unhealthy_result.read().unwrap().clone())
     }
 }
@@ -244,8 +250,8 @@ async fn test_health_status_sequence() {
 #[tokio::test]
 async fn test_unhealthy_stops_process() {
     let monitor = MockStatusMonitor::new()
-        .with_health_status(HealthStatus::Unhealthy)
-        .with_unhealthy_result(HandleUnhealthyResult::Stop);
+        .with_health_status(HealthStatus::Unhealthy);
+    *monitor.unhealthy_result.write().unwrap() = HandleUnhealthyResult::Stop;
     
     let result = monitor.handle_unhealthy(Duration::from_secs(60)).await.unwrap();
     assert_eq!(result, HandleUnhealthyResult::Stop);

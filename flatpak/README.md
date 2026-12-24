@@ -13,8 +13,8 @@ exactly the fix for that fragmentation.
 
 ## How it works
 
-Tari Universe downloads its sidecars — `xmrig` (CPU/RandomX), `lolMiner` (GPU),
-`minotari_node`, `minotari_console_wallet`, `mmproxy`, `sha-p2pool`, `tor` — at
+Tari Universe downloads its sidecars — `xmrig` (CPU/RandomX), `lolMiner` and `tariminer` (GPU),
+`minotari_node`, `mmproxy`, `bridge`, `tor` — at
 runtime into its per-app cache and executes them. Flatpak does **not** mount the
 per-app data/cache `noexec`, so this download-and-run model works inside the
 sandbox. The `finish-args` in the manifest grant exactly what those sidecars
@@ -28,7 +28,9 @@ need (network, GPU device nodes, secret storage, tray).
 | `com.tari.universe.desktop` | Desktop entry |
 | `com.tari.universe.metainfo.xml` | AppStream metadata |
 | `patches/0001-*.patch` | Disables the bundled self-updater + crate autostart under Flatpak |
+| `patches/0002-*.patch` | Makes `vite-tsconfig-paths` ignore broken tsconfig files in vendored packages |
 | `generate-sources.sh` | (Re)generates the offline dependency manifests |
+| `split-git-sources.py` | Vendors git crates apart from crates.io ones (run by `generate-sources.sh`) |
 | `requirements.txt` | Hash-locked pins for the generator toolchain (used by `generate-sources.sh`) |
 | `enable-amd-gpu.sh` | Opt-in helper to expose a host AMD OpenCL/ROCm stack to the installed app (experimental) |
 | `cargo-sources.json` | Vendored Rust crates (generated) |

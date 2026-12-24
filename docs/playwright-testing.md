@@ -73,7 +73,7 @@ Rules that keep common tests independent:
 1. **Create your own preconditions.** Need funds? `await ensureBalance(page, 2)` — never rely on an earlier test having mined.
 2. **Assert deltas, not absolutes.** `expect(balance).toBeGreaterThan(balanceBefore)`, never `toBe(25)`.
 3. **Leave the backend quiet.** Tests that start mining stop it via the UI as part of the flow. The fixture also stops mining on teardown as a backstop (direct invoke — cleanup only).
-4. **Genuinely sequential backend state gets `test.describe.serial`.** The exchange-miner flow mutates the backend wallet mode across steps; serial makes the chain explicit and skips the rest on failure instead of cascading.
+4. **Genuinely sequential backend state gets `test.describe.serial`.** The MCP server and Security PIN flows carry state across steps; serial makes the chain explicit and skips the rest on failure instead of cascading.
 
 ### The golden rule: test the UI, not the backend
 
@@ -90,7 +90,7 @@ const status = await page.evaluate(async () => {
 });
 ```
 
-The common suite has two sanctioned exceptions, both non-assertion paths: fixture teardown cleanup (`stopMiningDirect`) and the exchange-revert fallback when the UI genuinely has no affordance.
+The common suite has one sanctioned non-assertion exception: fixture teardown cleanup (`stopMiningDirect`).
 
 The deposit payment ID regression in `04-send-flow.spec.ts` is an assertion exception: it sends through the UI, copies the sender's output hash from transaction details, then reads that output's scanned memo from the isolated test wallet database. The UI does not expose the recipient output memo, and the sender summary's `memo_hex` remains null after confirmation.
 
@@ -143,8 +143,10 @@ Keep test IDs stable. They're a public contract.
 # First time setup
 pnpm run playwright:install
 
-# Build the binary (takes a few minutes)
-cargo tauri build --debug --no-bundle --features test-mode --config src-tauri/tauri.test.conf.json
+# Build the binary (takes a few minutes). Global setup does this for you unless
+# SKIP_BUILD is set; building by hand needs process-wrapper first and localnet.
+cargo build -p process-wrapper
+cd src-tauri && TARI_NETWORK=localnet pnpm exec tauri build --debug --no-bundle --features test-mode --config tauri.test.conf.json && cd ..
 
 # Run tests (launches vite + backend automatically; wipes the test profile)
 pnpm run playwright
@@ -184,7 +186,7 @@ For a manually configured localnet app, L2 requires a PIN and an explicit `ootle
 
 Keep ports 18080, 18140–18200, 1420 and 9515 free. Teardown stops the app and swarm process trees, including after setup failures. L2 reports are in `playwright/playwright-l2-report/`, with traces, videos, screenshots and swarm logs in `playwright/test-results-l2/`; common reports remain in `playwright/playwright-report/` and `playwright/test-results/`.
 
-The L2 specs intentionally share state in numeric order with one worker and no retries: PIN/enable, Burn, Claim, Send, Receive. App assertions use the UI; the external walletd counterparty is driven and checked through JSON-RPC. See the [L2 coverage map and local run details](../playwright/COVERAGE.md#local-l2-suite) for each flow and the helper contract test command.
+The L2 specs intentionally share state in numeric order with one worker and no retries: PIN/enable, Burn, Claim, Send, Receive, Convert. App assertions use the UI; the external walletd counterparty is driven and checked through JSON-RPC. See the [L2 coverage map and local run details](../playwright/COVERAGE.md#local-l2-suite) for each flow and the helper contract test command.
 
 The Playwright GitHub Actions workflow runs separate `playwright-common` and `playwright-l2` jobs. The L2 job installs the pinned swarm before testing and uploads `playwright-l2-results` for 14 days, excluding the swarm and funding-miner data directories. Full swarm logs remain available locally.
 
@@ -232,12 +234,16 @@ playwright/
 │   ├── pin.ts                 # PIN fixtures + digit-input helpers
 │   ├── mcp-client.ts          # streamable-HTTP MCP client (agent-realistic)
 │   ├── state.ts               # waitForTauriReady / waitForAppReady
-│   └── wait-for.ts            # condition-based UI wait helpers
+│   ├── wait-for.ts            # condition-based UI wait helpers
+│   ├── fixtures/              # captured Monero block template for the stub
+│   └── l2/                    # L2 suite: swarm, walletd RPC, setup/teardown, UI helpers
 ├── shims/                     # Vite aliases redirect @tauri-apps/api/* here
 │   ├── tauri-remote-ui-socket.ts  # WebSocket client to :9515 (auto-reconnect)
 │   ├── tauri-api-core.ts          # invoke() over WebSocket
 │   ├── tauri-api-event.ts         # listen() via WebSocket events
-│   └── tauri-plugin-*.ts          # stubs for clipboard, dialog, os, shell
+│   ├── tauri-window.ts            # @tauri-apps/api/window stub
+│   ├── tauri-webview-window.ts    # @tauri-apps/api/webviewWindow stub
+│   └── tauri-plugin-*.ts          # stubs for clipboard, dialog, os, shell (+ generic stub)
 └── tests/
     ├── 01-wallet-integrity.spec.ts
     ├── 02-mining-flow.spec.ts
@@ -248,7 +254,8 @@ playwright/
     ├── 08-receive-and-sync.spec.ts
     ├── 09-settings-sweep.spec.ts   # wallet/mining/pools/connections/experimental/release-notes tabs
     ├── 10-mcp-server.spec.ts       # describe.serial — token flows over real HTTP
-    ├── 95-security-pin.spec.ts     # describe.serial — PIN gates (PIN is irreversible)
+    ├── 95-security-pin.spec.ts     # describe.serial — PIN gates
+    ├── 96-pin-recovery.spec.ts
     ├── 98-wallet-import.spec.ts    # replaces the wallet — after all history tests
     └── 99-shutdown.spec.ts         # quits the backend — strictly last
 ```
@@ -259,13 +266,12 @@ Files run alphabetically with `workers: 1`. Several constraints are encoded
 in the numbering, mirroring the QA suite's hard ordering rules
 (`playwright/COVERAGE.md` maps the whole QA suite to these specs):
 
-1. **`95-security-pin.spec.ts` runs after the no-PIN specs.** Setting the
-   PIN is irreversible for the profile; every earlier spec exercises the
-   no-PIN paths, then 95 verifies the PIN gates (send, seed words, sync
-   with phone, MCP reveal/transaction tier).
-2. **`10-mcp-server.spec.ts` runs pre-PIN deliberately** — it proves token
-   reveal/copy work ungated while no PIN exists; the PIN-gated variants
-   live in 95.
+1. **The PIN is created first.** `01-wallet-integrity.spec.ts` creates it
+   before mining rewards arrive, so every later spec runs with a PIN set.
+   `95-security-pin.spec.ts` verifies the PIN gates (seed words, send, MCP
+   token reveal and transaction tier), and `96-pin-recovery.spec.ts` follows it.
+2. **`10-mcp-server.spec.ts` uses that PIN** for token reveal; the
+   `describe.serial` flow enables the server once and reuses the token.
 3. **`98-wallet-import.spec.ts` runs after every history-dependent test.**
    Import replaces the active wallet and its history with `SECOND_WALLET`,
    so nothing that needs the main wallet's history can follow it.
