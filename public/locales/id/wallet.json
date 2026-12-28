@@ -163,7 +163,7 @@
     "bridge-eth": "Bridge ETH",
     "bridge-title": "Terima ETH di Ethereum",
     "bridge-description": "Pilih jaringan dan token yang Anda miliki. Gunakan alamat dompet Ethereum Anda untuk menerima ETH yang akan ditukar dengan wXTM.",
-    "bridge-review": "Bitpont mengenakan biaya. Bitpont.com akan terbuka di peramban. Periksa penerima dan biaya sebelum menandatangani. Anda juga memerlukan ETH di jaringan asal.",
+    "bridge-review": "Bitpont mengenakan biaya pada beberapa rute. Bitpont.com akan terbuka di peramban. Periksa penerima dan biaya sebelum menandatangani. Anda juga memerlukan ETH di jaringan asal.",
     "bridge-error": "Bitpont tidak dapat dibuka. Periksa peramban bawaan dan coba lagi.",
     "accept": "Terima",
     "approve-and-buy": "Setujui & Beli",

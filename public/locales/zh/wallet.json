@@ -163,7 +163,7 @@
     "bridge-eth": "跨链获取 ETH",
     "bridge-title": "在以太坊主网接收 ETH",
     "bridge-description": "选择您持有的代币和所在网络。请使用自己的以太坊钱包地址接收 ETH，以便兑换 wXTM。",
-    "bridge-review": "Bitpont 会收取费用。Bitpont.com 将在浏览器中打开。签名前请核对收款人和费用。您还需要在来源网络上持有 ETH。",
+    "bridge-review": "部分路线会收取 Bitpont 手续费。Bitpont.com 将在浏览器中打开。签名前请核对收款人和费用。您还需要在来源网络上持有 ETH。",
     "bridge-error": "无法打开 Bitpont。请检查默认浏览器后重试。",
     "accept": "接受",
     "approve-and-buy": "批准并购买",

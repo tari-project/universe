@@ -163,7 +163,7 @@
     "bridge-eth": "Chuyển ETH",
     "bridge-title": "Nhận ETH trên Ethereum",
     "bridge-description": "Chọn mạng và token bạn đang có. Dùng địa chỉ ví Ethereum của bạn để nhận ETH và đổi lấy wXTM.",
-    "bridge-review": "Bitpont có thu phí. Bitpont.com sẽ mở trong trình duyệt. Kiểm tra người nhận và phí trước khi ký. Bạn cũng cần ETH trên mạng nguồn.",
+    "bridge-review": "Bitpont thu phí trên một số tuyến. Bitpont.com sẽ mở trong trình duyệt. Kiểm tra người nhận và phí trước khi ký. Bạn cũng cần ETH trên mạng nguồn.",
     "bridge-error": "Không mở được Bitpont. Hãy kiểm tra trình duyệt mặc định và thử lại.",
     "accept": "Chấp nhận",
     "approve-and-buy": "Duyệt & Mua",
