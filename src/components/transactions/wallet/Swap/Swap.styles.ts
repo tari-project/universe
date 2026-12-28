@@ -43,3 +43,21 @@ export const IframeContainer = styled.div`
     flex: 1 0 auto;
     align-items: flex-end;
 `;
+
+export const FundingNote = styled.p`
+    font-size: 14px;
+    line-height: 1.5;
+    color: ${({ theme }) => theme.palette.text.primary};
+`;
+
+export const FundingRow = styled.div`
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding-top: 8px;
+    border-top: 1px solid ${({ theme }) => theme.palette.divider};
+    font-size: 14px;
+    strong {
+        margin-right: auto;
+    }
+`;

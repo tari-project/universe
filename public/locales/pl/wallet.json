@@ -160,6 +160,11 @@
     "placeholder-l2Address": "Wprowadź adres L2"
   },
   "swap": {
+    "bridge-eth": "Przenieś ETH",
+    "bridge-title": "Odbierz ETH w sieci Ethereum",
+    "bridge-description": "Wybierz sieć i posiadany token. Użyj adresu swojego portfela Ethereum, aby otrzymać ETH do wymiany na wXTM.",
+    "bridge-review": "Bitpont pobiera opłatę. Bitpont.com otworzy się w przeglądarce. Przed podpisaniem sprawdź odbiorcę i opłaty. Potrzebujesz też ETH w sieci źródłowej.",
+    "bridge-error": "Nie udało się otworzyć Bitpont. Sprawdź domyślną przeglądarkę i spróbuj ponownie.",
     "accept": "Akceptuj",
     "approve-and-buy": "Zatwierdź i Kup",
     "approving-spend": "Zatwierdzanie wydatku",

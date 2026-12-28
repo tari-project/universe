@@ -160,6 +160,11 @@
     "placeholder-l2Address": "L2 पता दर्ज करें"
   },
   "swap": {
+    "bridge-eth": "ETH पाएँ",
+    "bridge-title": "Ethereum पर ETH पाएँ",
+    "bridge-description": "अपना नेटवर्क और टोकन चुनें। wXTM स्वैप के लिए ETH पाने हेतु अपने Ethereum वॉलेट का पता इस्तेमाल करें।",
+    "bridge-review": "Bitpont शुल्क लेता है। Bitpont.com आपके ब्राउज़र में खुलेगा। साइन करने से पहले प्राप्तकर्ता और शुल्क जाँचें। स्रोत नेटवर्क पर भी ETH चाहिए।",
+    "bridge-error": "Bitpont नहीं खुला। अपना डिफ़ॉल्ट ब्राउज़र जाँचें और फिर कोशिश करें।",
     "accept": "स्वीकार करें",
     "approve-and-buy": "स्वीकृत करें और खरीदें",
     "approving-spend": "खर्च की स्वीकृति",

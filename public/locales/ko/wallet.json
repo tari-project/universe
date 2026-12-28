@@ -160,6 +160,11 @@
     "placeholder-l2Address": "L2 주소 입력"
   },
   "swap": {
+    "bridge-eth": "ETH 브리지",
+    "bridge-title": "Ethereum에서 ETH 받기",
+    "bridge-description": "보유한 토큰과 네트워크를 선택하세요. wXTM 교환에 사용할 ETH는 본인의 Ethereum 지갑 주소로 받으세요.",
+    "bridge-review": "Bitpont 수수료가 부과됩니다. 브라우저에서 Bitpont.com이 열립니다. 서명 전에 수신자와 수수료를 확인하세요. 출발 네트워크에도 ETH가 필요합니다.",
+    "bridge-error": "Bitpont를 열 수 없습니다. 기본 브라우저를 확인하고 다시 시도하세요.",
     "accept": "수락",
     "approve-and-buy": "승인 및 구매",
     "approving-spend": "지출 승인 중",

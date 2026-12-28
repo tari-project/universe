@@ -1,4 +1,5 @@
 import { BackButton, IframeContainer, SectionHeaderWrapper, SwapsContainer, SwapsIframe } from './Swap.styles';
+import { BridgeFunding } from './BridgeFunding';
 import { HeaderLabel, TabHeader } from '../../components/Tabs/tab.styles';
 import {
     SwapConfirmation,
@@ -127,6 +128,9 @@ export const Swap = () => {
             <TabHeader $noBorder $hidden={isFullscreen}>
                 <SectionHeaderWrapper>
                     <HeaderLabel>{t('swap.buy-tari')}</HeaderLabel>
+                    {!isFullscreen && !walletConnectOpen && !approving && !confirming && !processingOpen && (
+                        <BridgeFunding />
+                    )}
                     <BackButton onClick={() => setIsSwapping(false)}>{t('swap.back-button')}</BackButton>
                 </SectionHeaderWrapper>
             </TabHeader>

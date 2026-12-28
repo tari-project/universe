@@ -160,6 +160,11 @@
     "placeholder-l2Address": "L2-Adresse eingeben"
   },
   "swap": {
+    "bridge-eth": "ETH übertragen",
+    "bridge-title": "ETH auf Ethereum erhalten",
+    "bridge-description": "Wähle dein Netzwerk und deinen Token. Empfange ETH für den wXTM-Tausch über deine Ethereum-Wallet-Adresse.",
+    "bridge-review": "Bitpont erhebt eine Gebühr. Bitpont.com öffnet sich im Browser. Prüfe vor dem Signieren Empfänger und Gebühren. Du brauchst auch ETH im Quellnetzwerk.",
+    "bridge-error": "Bitpont konnte nicht geöffnet werden. Prüfe deinen Standardbrowser und versuche es erneut.",
     "accept": "Akzeptieren",
     "approve-and-buy": "Genehmigen & Kaufen",
     "approving-spend": "Genehmigung wird erteilt",

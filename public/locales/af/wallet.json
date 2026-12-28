@@ -160,6 +160,11 @@
     "placeholder-l2Address": "Voer L2-adres in"
   },
   "swap": {
+    "bridge-eth": "Kry ETH",
+    "bridge-title": "Kry ETH op Ethereum",
+    "bridge-description": "Kies jou netwerk en token. Gebruik jou Ethereum-beursieadres om ETH vir die wXTM-ruil te ontvang.",
+    "bridge-review": "Bitpont hef ’n fooi. Bitpont.com maak in jou blaaier oop. Kontroleer die ontvanger en fooie voordat jy teken. Jy het ook ETH op die bronnetwerk nodig.",
+    "bridge-error": "Bitpont kon nie oopmaak nie. Gaan jou verstekblaaier na en probeer weer.",
     "accept": "Aanvaar",
     "approve-and-buy": "Goedkeur & Koop",
     "approving-spend": "Goedkeuring van besteding",
