@@ -21,6 +21,7 @@
 // USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 use std::path::PathBuf;
+use std::sync::LazyLock;
 use std::time::Duration;
 
 use crate::LOG_TARGET_STATUSES;
@@ -34,11 +35,22 @@ use async_trait::async_trait;
 use log::warn;
 use rand::rng;
 use rand::seq::SliceRandom;
-// use log::warn;
 use reqwest::Client;
 use serde_json::json;
 use tari_common_types::tari_address::TariAddress;
 use tari_shutdown::Shutdown;
+
+// Shared HTTP client without automatic gzip/brotli/deflate to prevent mmproxy from
+// forwarding compressed encodings to monerod endpoints whose responses mmproxy cannot decompress.
+static MMPROXY_HTTP_CLIENT: LazyLock<Client> = LazyLock::new(|| {
+    Client::builder()
+        .no_gzip()
+        .no_brotli()
+        .no_deflate()
+        .timeout(Duration::from_secs(10))
+        .build()
+        .expect("Failed to build mmproxy HTTP client")
+});
 
 #[derive(Clone, PartialEq, Default)]
 pub(crate) struct MergeMiningProxyConfig {
@@ -82,35 +94,35 @@ impl ProcessAdapter for MergeMiningProxyAdapter {
     ) -> Result<(ProcessInstance, Self::StatusMonitor), Error> {
         let inner_shutdown = Shutdown::new();
 
-        let working_dir = data_dir.join("mmproxy");
-        std::fs::create_dir_all(&working_dir)?;
-
-        if self.config.is_none() {
-            return Err(Error::msg("MergeMiningProxyAdapter config is None"));
-        }
         let config = self
             .config
             .as_ref()
             .ok_or_else(|| anyhow!("MergeMiningProxyAdapter config is None"))?;
+        if config.port == 0 {
+            return Err(anyhow!("MergeMiningProxyAdapter port must be non-zero"));
+        }
 
-        let config_dir = &log_dir
+        let working_dir = data_dir.join("mmproxy");
+        std::fs::create_dir_all(&working_dir)?;
+
+        let config_dir = log_dir
             .join("proxy")
             .join("configs")
             .join("log4rs_config_proxy.yml");
         setup_logging(
-            &config_dir.clone(),
+            &config_dir,
             &log_dir,
             include_str!("../log4rs/proxy_sample.yml"),
         )?;
 
         let working_dir_string = convert_to_string(working_dir)?;
-        let config_dir_string = convert_to_string(config_dir.to_path_buf())?;
+        let config_dir_string = convert_to_string(config_dir)?;
 
         let mut args: Vec<String> = vec![
             "-b".to_string(),
             working_dir_string,
             "--non-interactive-mode".to_string(),
-            format!("--log-config={}", config_dir_string),
+            format!("--log-config={config_dir_string}"),
             "-p".to_string(),
             format!(
                 "merge_mining_proxy.base_node_grpc_address={}",
@@ -144,13 +156,21 @@ impl ProcessAdapter for MergeMiningProxyAdapter {
             ),
         ];
 
-        let shuffled_nodes = &mut config.monero_nodes.clone();
-        shuffled_nodes.shuffle(&mut rng());
-        args.push("-p".to_string());
-        args.push(format!(
-            "merge_mining_proxy.monerod_url={}",
-            shuffled_nodes.join(",")
-        ));
+        let mut shuffled_nodes: Vec<String> = config
+            .monero_nodes
+            .iter()
+            .map(|node| node.trim())
+            .filter(|node| !node.is_empty())
+            .map(ToOwned::to_owned)
+            .collect();
+        if !shuffled_nodes.is_empty() {
+            shuffled_nodes.shuffle(&mut rng());
+            args.push("-p".to_string());
+            args.push(format!(
+                "merge_mining_proxy.monerod_url={}",
+                shuffled_nodes.join(",")
+            ));
+        }
 
         Ok((
             ProcessInstance {
@@ -183,7 +203,7 @@ impl ProcessAdapter for MergeMiningProxyAdapter {
 
 #[derive(Clone)]
 pub struct MergeMiningProxyStatusMonitor {
-    json_rpc_port: u16,
+    pub(crate) json_rpc_port: u16,
 }
 
 #[async_trait]
@@ -219,38 +239,140 @@ impl MergeMiningProxyStatusMonitor {
             "jsonrpc": "2.0",
             "id": "0",
             "method": "get_version",
-            "params": {
-            }
+            "params": {}
         });
 
-        // Create an HTTP client without automatic gzip to prevent the mmproxy from
-        // forwarding accept-encoding: gzip to monerod (via Cloudflare), which returns
-        // compressed responses the mmproxy binary cannot decompress.
-        let client = Client::builder()
-            .no_gzip()
-            .no_brotli()
-            .no_deflate()
-            .build()?;
+        let response = MMPROXY_HTTP_CLIENT
+            .post(rpc_url)
+            .json(&request_body)
+            .send()
+            .await?;
 
-        // Send the POST request
-        let response = client.post(rpc_url).json(&request_body).send().await?;
-
-        // Parse the response body
         if response.status().is_success() {
             let response_text = response.text().await?;
-            let response_json: serde_json::Value = serde_json::from_str(&response_text)?;
-            if response_json.get("error").is_some() {
-                return Err(anyhow!(
-                    "Failed to get version Jsonrpc error: {}",
-                    response_text
-                ));
-            }
-            if response_json.get("result").is_none() {
-                return Err(anyhow!("Failed to get version: {}", response_text));
-            }
+            validate_version_json_rpc(&response_text)?;
             Ok(response_text)
         } else {
             Err(anyhow!("Failed to get version: {}", response.status()))
         }
+    }
+}
+
+fn validate_version_json_rpc(response_text: &str) -> Result<(), Error> {
+    let response_json: serde_json::Value = serde_json::from_str(response_text)?;
+    if response_json.get("error").is_some_and(|err| !err.is_null()) {
+        return Err(anyhow!(
+            "Failed to get version Jsonrpc error: {response_text}"
+        ));
+    }
+    if response_json
+        .get("result")
+        .is_none_or(serde_json::Value::is_null)
+    {
+        return Err(anyhow!("Failed to get version: {response_text}"));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use wiremock::{
+        Mock, MockServer, ResponseTemplate,
+        matchers::{method, path},
+    };
+
+    use super::*;
+
+    #[tokio::test]
+    async fn mm_proxy_get_version_accepts_null_error_and_rejects_null_result() {
+        let ok_server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/json_rpc"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(
+                r#"{"jsonrpc":"2.0","id":"0","result":{"version":"1.6.0"},"error":null}"#,
+            ))
+            .mount(&ok_server)
+            .await;
+
+        let ok_monitor = MergeMiningProxyStatusMonitor {
+            json_rpc_port: ok_server.address().port(),
+        };
+        ok_monitor
+            .get_version()
+            .await
+            .expect("JSON-RPC 2.0 response with error:null and non-null result must succeed");
+
+        let null_result_server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/json_rpc"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_string(r#"{"jsonrpc":"2.0","id":"0","result":null}"#),
+            )
+            .mount(&null_result_server)
+            .await;
+
+        let null_monitor = MergeMiningProxyStatusMonitor {
+            json_rpc_port: null_result_server.address().port(),
+        };
+        assert!(
+            null_monitor.get_version().await.is_err(),
+            "JSON-RPC response with result:null must fail health check"
+        );
+    }
+
+    #[test]
+    fn mm_proxy_spawn_rejects_zero_port_and_omits_empty_monerod_url() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let zero_port_adapter = MergeMiningProxyAdapter {
+            config: Some(MergeMiningProxyConfig {
+                port: 0,
+                base_node_grpc_address: "127.0.0.1:18142".to_string(),
+                coinbase_extra: "extra".to_string(),
+                tari_address: TariAddress::default(),
+                use_monero_fail: true,
+                monero_nodes: vec![],
+            }),
+        };
+        assert!(
+            zero_port_adapter
+                .spawn_inner(
+                    dir.path().join("data"),
+                    dir.path().join("cfg"),
+                    dir.path().join("logs"),
+                    dir.path().join("mmproxy"),
+                    true,
+                )
+                .is_err(),
+            "spawn_inner must reject port 0"
+        );
+
+        let empty_nodes_adapter = MergeMiningProxyAdapter {
+            config: Some(MergeMiningProxyConfig {
+                port: 18081,
+                base_node_grpc_address: "127.0.0.1:18142".to_string(),
+                coinbase_extra: "extra".to_string(),
+                tari_address: TariAddress::default(),
+                use_monero_fail: true,
+                monero_nodes: vec!["   ".to_string()],
+            }),
+        };
+        let (instance, _) = empty_nodes_adapter
+            .spawn_inner(
+                dir.path().join("data2"),
+                dir.path().join("cfg2"),
+                dir.path().join("logs2"),
+                dir.path().join("mmproxy"),
+                true,
+            )
+            .expect("valid port should build ProcessInstance");
+        assert!(
+            !instance
+                .startup_spec
+                .args
+                .iter()
+                .any(|arg| arg.starts_with("merge_mining_proxy.monerod_url=")),
+            "blank monero_nodes must not pass empty merge_mining_proxy.monerod_url="
+        );
     }
 }
