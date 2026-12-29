@@ -36,6 +36,9 @@ pub mod wallet_types;
 /// (wherever `MinotariWalletDatabaseManager` actually put it) and the legacy console
 /// wallet folder (`<base>/wallet/<network>`).
 pub async fn clean_wallet_data_folders(base_path: &Path) -> Result<(), anyhow::Error> {
+    // Move any legacy `<minotari-wallet>/<network>/burn_proofs` proofs out before
+    // removing the minotari wallet directory.
+    let _unused = crate::wallet::minotari_wallet::MinotariWalletManager::burn_proofs_dir();
     let network_str = Network::get_current().to_string().to_lowercase();
     for dir in [
         MinotariWalletDatabaseManager::minotari_wallet_dir()?,
