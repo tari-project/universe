@@ -160,6 +160,11 @@
     "placeholder-l2Address": "Saisissez l'adresse L2"
   },
   "swap": {
+    "bridge-eth": "Obtenir des ETH",
+    "bridge-title": "Recevoir des ETH sur Ethereum",
+    "bridge-description": "Choisissez votre réseau et votre jeton. Utilisez l’adresse de votre portefeuille Ethereum pour recevoir les ETH à échanger contre des wXTM.",
+    "bridge-review": "Bitpont facture des frais sur certains itinéraires. Bitpont.com s’ouvre dans votre navigateur. Vérifiez le destinataire et les frais avant de signer. Il vous faut aussi des ETH sur le réseau de départ.",
+    "bridge-error": "Impossible d’ouvrir Bitpont. Vérifiez votre navigateur par défaut et réessayez.",
     "accept": "Accepter",
     "approve-and-buy": "Approuver & Acheter",
     "approving-spend": "Approbation de la dépense",
