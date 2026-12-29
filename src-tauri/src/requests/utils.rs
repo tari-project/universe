@@ -50,13 +50,30 @@ pub fn get_etag_from_head_response(response: &Response) -> String {
 }
 
 pub fn get_content_length_from_head_response(response: &Response) -> u64 {
+    parse_content_length_from_response(response).unwrap_or(0)
+}
+
+pub(crate) fn parse_content_length_from_response(response: &Response) -> Option<u64> {
     if response.status().is_server_error() || response.status().is_client_error() {
-        return 0;
-    };
+        return None;
+    }
     response
         .headers()
-        .get("content-length")
-        .map_or(0, |v| v.to_str().unwrap_or_default().parse().unwrap_or(0))
+        .get(reqwest::header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.trim().parse::<u64>().ok())
+}
+
+pub(crate) fn parse_total_length_from_get_response(response: &Response) -> Option<u64> {
+    if response.status() == reqwest::StatusCode::PARTIAL_CONTENT {
+        return response
+            .headers()
+            .get(reqwest::header::CONTENT_RANGE)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.rsplit_once('/'))
+            .and_then(|(_, total)| total.trim().parse::<u64>().ok());
+    }
+    parse_content_length_from_response(response)
 }
 
 pub async fn get_content_size_from_file(file: &File) -> Result<u64, anyhow::Error> {
@@ -68,8 +85,28 @@ pub async fn get_content_size_from_file(file: &File) -> Result<u64, anyhow::Erro
 }
 
 pub fn create_exponential_timeout(attempt: u32) -> tokio::time::Duration {
-    let base_delay = 2; // seconds
-    let max_delay = 60; // seconds
-    let delay = base_delay * (2_u64.pow(attempt));
-    tokio::time::Duration::from_secs(delay.min(max_delay))
+    const BASE_DELAY_SECS: u64 = 2;
+    const MAX_DELAY_SECS: u64 = 60;
+    let factor = 1_u64.checked_shl(attempt).unwrap_or(u64::MAX);
+    let delay = BASE_DELAY_SECS.saturating_mul(factor).min(MAX_DELAY_SECS);
+    tokio::time::Duration::from_secs(delay)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::create_exponential_timeout;
+    use std::time::Duration;
+
+    #[test]
+    fn exponential_timeout_caps_at_sixty_seconds_without_overflow() {
+        assert_eq!(create_exponential_timeout(0), Duration::from_secs(2));
+        assert_eq!(create_exponential_timeout(1), Duration::from_secs(4));
+        assert_eq!(create_exponential_timeout(5), Duration::from_secs(60));
+        assert_eq!(create_exponential_timeout(63), Duration::from_secs(60));
+        assert_eq!(create_exponential_timeout(64), Duration::from_secs(60));
+        assert_eq!(
+            create_exponential_timeout(u32::MAX),
+            Duration::from_secs(60)
+        );
+    }
 }

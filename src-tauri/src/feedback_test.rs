@@ -304,3 +304,42 @@ fn failed_support_archive_removes_partial_zip() {
             .exists()
     );
 }
+
+#[test]
+fn support_archive_sanitizes_unsafe_anon_id_into_logs_directory() {
+    let temp_dir = tempfile::tempdir().expect("temp dir");
+    let logs_dir = setup_app_dirs(temp_dir.path()).expect("app dirs");
+
+    let mut diagnostics = sample_diagnostics();
+    diagnostics.anon_id = "../outside/../../escaped".to_string();
+
+    let (archive_file, zip_filename) =
+        create_support_archive(&logs_dir, &diagnostics).expect("archive should be created");
+    assert_eq!(archive_file.parent(), Some(logs_dir.as_path()));
+    assert!(!zip_filename.contains(['/', '\\']));
+    assert!(!zip_filename.contains(".."));
+}
+
+#[cfg(unix)]
+#[test]
+fn support_archive_refuses_preplanted_symlink_destination() {
+    use std::os::unix::fs::symlink;
+
+    let temp_dir = tempfile::tempdir().expect("temp dir");
+    let logs_dir = setup_app_dirs(temp_dir.path()).expect("app dirs");
+    let outside_victim = temp_dir.path().join("victim.txt");
+    fs::write(&outside_victim, b"must remain untouched").expect("write victim");
+
+    let diagnostics = sample_diagnostics();
+    let planted = logs_dir.join("logs_config_anon_id_for_tests.zip");
+    symlink(&outside_victim, &planted).expect("plant symlink");
+
+    assert!(
+        create_support_archive(&logs_dir, &diagnostics).is_err(),
+        "support archive creation must refuse to overwrite a symlink target"
+    );
+    assert_eq!(
+        fs::read(&outside_victim).expect("read victim"),
+        b"must remain untouched"
+    );
+}

@@ -71,7 +71,7 @@ static HOME_PATH_RE: LazyLock<Regex> = LazyLock::new(|| {
         )
         |
         (?P<prefix>
-              [A-Za-z] : (?: \\{1,2} | / ) (?i:users) (?: \\{1,2} | / )   # C:\Users\  C:\\Users\\  D:/Users/
+              [A-Za-z] : (?: \\+ | / ) (?i:users) (?: \\+ | / )         # C:\Users\  C:\\Users\\  C:\\\\Users\\\\  D:/Users/
             | /Users/                                                    # macOS
             | /home/                                                     # Linux
         )
