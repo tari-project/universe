@@ -160,7 +160,7 @@
     "placeholder-l2Address": "Nhập địa chỉ L2"
   },
   "swap": {
-    "bridge-eth": "Chuyển ETH",
+    "bridge-eth": "Nhận ETH",
     "bridge-title": "Nhận ETH trên Ethereum",
     "bridge-description": "Chọn mạng và token bạn đang có. Dùng địa chỉ ví Ethereum của bạn để nhận ETH và đổi lấy wXTM.",
     "bridge-review": "Bitpont thu phí trên một số tuyến. Bitpont.com sẽ mở trong trình duyệt. Kiểm tra người nhận và phí trước khi ký. Bạn cũng cần ETH trên mạng nguồn.",

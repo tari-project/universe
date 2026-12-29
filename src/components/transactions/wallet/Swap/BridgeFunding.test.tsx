@@ -69,4 +69,49 @@ describe('Bridge funding for Buy Tari', () => {
         expect(await screen.findByRole('alert')).toHaveTextContent('swap.bridge-error');
         expect(button).toBeEnabled();
     });
+
+    it.each(['USDC', 'USDT'])('swaps Ethereum %s directly to native ETH without a bridge', async (asset) => {
+        renderPicker();
+        fireEvent.click(screen.getByText('swap.bridge-eth'));
+        const button = await screen.findByRole('button', { name: `Ethereum ${asset} → Ethereum ETH` });
+        expect(open).not.toHaveBeenCalled();
+        fireEvent.click(button);
+        await waitFor(() => expect(open).toHaveBeenCalledTimes(1));
+        expect(open).toHaveBeenCalledWith(
+            `https://www.bitpont.com/swap/ethereum/${asset.toLowerCase()}/eth/#swap-workspace`
+        );
+    });
+
+    it('requires a new choice after leaving mainnet and returning', async () => {
+        renderPicker();
+        fireEvent.click(screen.getByText('swap.bridge-eth'));
+        await screen.findByText('swap.bridge-review');
+        act(() => useMiningStore.setState({ network: Network.NextNet }));
+        expect(screen.queryByRole('button')).toBeNull();
+        act(() => useMiningStore.setState({ network: Network.MainNet }));
+        expect(screen.queryByText('swap.bridge-review')).toBeNull();
+        expect(open).not.toHaveBeenCalled();
+    });
+
+    it('does not close a reopened picker when a previous launch finishes', async () => {
+        let finish!: () => void;
+        vi.mocked(open).mockImplementationOnce(
+            () =>
+                new Promise<void>((resolve) => {
+                    finish = resolve;
+                })
+        );
+        renderPicker();
+        fireEvent.click(screen.getByText('swap.bridge-eth'));
+        fireEvent.click(await screen.findByRole('button', { name: 'Base ETH → Ethereum ETH' }));
+        fireEvent.click(screen.getByTestId('modal-close'));
+        await waitFor(() => expect(screen.queryByText('swap.bridge-review')).toBeNull());
+        fireEvent.click(screen.getByText('swap.bridge-eth'));
+        await waitFor(() => expect(screen.getByText('swap.bridge-review')).toBeVisible());
+        await act(async () => finish());
+        const swap = screen.getByRole('button', { name: 'Ethereum USDT → Ethereum ETH' });
+        expect(swap).toBeVisible();
+        expect(swap).toBeEnabled();
+        expect(open).toHaveBeenCalledTimes(1);
+    });
 });

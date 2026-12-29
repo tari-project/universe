@@ -160,7 +160,7 @@
     "placeholder-l2Address": "L2 adresini girin"
   },
   "swap": {
-    "bridge-eth": "ETH aktar",
+    "bridge-eth": "ETH al",
     "bridge-title": "Ethereum ağında ETH al",
     "bridge-description": "Sahip olduğunuz ağı ve tokenı seçin. wXTM takası için gereken ETH’yi almak üzere Ethereum cüzdan adresinizi kullanın.",
     "bridge-review": "Bitpont bazı rotalarda ücret alır. Bitpont.com tarayıcıda açılır. İmzalamadan önce alıcıyı ve ücretleri kontrol edin. Kaynak ağda da ETH gerekir.",

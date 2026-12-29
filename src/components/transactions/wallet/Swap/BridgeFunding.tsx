@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { open } from '@tauri-apps/plugin-shell';
 import { Button } from '@app/components/elements/buttons/Button';
@@ -8,28 +8,51 @@ import { Network } from '@app/utils/network';
 import { BackButton, FundingNote, FundingRow } from './Swap.styles';
 
 // Fixed mainnet markets only. No account data or iframe messages are used to construct the URL.
-const sources = ['Base', 'Arbitrum', 'Optimism'] as const;
-const assets = ['ETH', 'USDC'] as const;
+const markets = [
+    { network: 'Ethereum', assets: ['USDC', 'USDT'] },
+    { network: 'Base', assets: ['ETH', 'USDC'] },
+    { network: 'Arbitrum', assets: ['ETH', 'USDC'] },
+    { network: 'Optimism', assets: ['ETH', 'USDC'] },
+] as const;
 
 export function BridgeFunding() {
-    const { t } = useTranslation('wallet');
     const mainnet = useMiningStore((state) => state.network === Network.MainNet);
+    // Unmount the dialog when the user leaves mainnet, including during an OS handoff.
+    return mainnet ? <FundingPicker /> : null;
+}
+
+function FundingPicker() {
+    const { t } = useTranslation('wallet');
+    const pending = useRef<symbol | null>(null);
     const [show, setShow] = useState(false);
     const [opening, setOpening] = useState(false);
     const [failed, setFailed] = useState(false);
 
-    if (!mainnet) return null;
+    function close() {
+        pending.current = null;
+        setOpening(false);
+        setShow(false);
+    }
 
-    async function review(source: (typeof sources)[number], asset: (typeof assets)[number]) {
+    async function review(source: (typeof markets)[number], asset: (typeof markets)[number]['assets'][number]) {
+        if (pending.current || !source.assets.some((token) => token === asset)) return;
+        const launch = Symbol();
+        pending.current = launch;
         setOpening(true);
         setFailed(false);
         try {
-            await open(`https://www.bitpont.com/bridge/${source.toLowerCase()}/${asset.toLowerCase()}/ethereum/eth/`);
-            setShow(false);
+            const path =
+                source.network === 'Ethereum'
+                    ? `swap/ethereum/${asset.toLowerCase()}/eth/#swap-workspace`
+                    : `bridge/${source.network.toLowerCase()}/${asset.toLowerCase()}/ethereum/eth/`;
+            await open(`https://www.bitpont.com/${path}`);
+            if (pending.current === launch) close();
         } catch {
-            setFailed(true);
-        } finally {
-            setOpening(false);
+            if (pending.current === launch) {
+                pending.current = null;
+                setOpening(false);
+                setFailed(true);
+            }
         }
     }
 
@@ -45,19 +68,19 @@ export function BridgeFunding() {
             >
                 {t('swap.bridge-eth')}
             </BackButton>
-            <TransactionModal show={show} handleClose={() => setShow(false)} title={t('swap.bridge-title')}>
+            <TransactionModal show={show} handleClose={close} title={t('swap.bridge-title')}>
                 <FundingNote>{t('swap.bridge-description')}</FundingNote>
                 <FundingNote>{t('swap.bridge-review')}</FundingNote>
-                {sources.map((source) => (
-                    <FundingRow key={source}>
-                        <strong>{source}</strong>
-                        {assets.map((asset) => (
+                {markets.map((source) => (
+                    <FundingRow key={source.network}>
+                        <strong>{source.network}</strong>
+                        {source.assets.map((asset) => (
                             <Button
                                 key={asset}
                                 variant="outlined"
                                 type="button"
                                 size="small"
-                                aria-label={`${source} ${asset} → Ethereum ETH`}
+                                aria-label={`${source.network} ${asset} → Ethereum ETH`}
                                 disabled={opening}
                                 onClick={() => review(source, asset)}
                             >

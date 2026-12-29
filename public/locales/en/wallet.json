@@ -160,7 +160,7 @@
     "placeholder-l2Address": "Enter L2 address"
   },
   "swap": {
-    "bridge-eth": "Bridge ETH",
+    "bridge-eth": "Get ETH",
     "bridge-title": "Get ETH on Ethereum",
     "bridge-description": "Choose the network and token you have. Use your Ethereum wallet address to receive ETH for the wXTM swap.",
     "bridge-review": "Bitpont charges a fee on some routes. Bitpont.com opens in your browser. Check the recipient and fees before signing. You’ll also need ETH on the source network.",

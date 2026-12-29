@@ -160,7 +160,7 @@
     "placeholder-l2Address": "L2アドレスを入力"
   },
   "swap": {
-    "bridge-eth": "ETH をブリッジ",
+    "bridge-eth": "ETH を入手",
     "bridge-title": "Ethereum で ETH を受け取る",
     "bridge-description": "保有するトークンと送信元ネットワークを選択し、wXTM との交換に使う ETH をご自身の Ethereum ウォレットアドレスで受け取ってください。",
     "bridge-review": "一部のルートでは Bitpont の手数料がかかります。ブラウザで Bitpont.com が開きます。署名前に受取先と手数料を確認してください。送信元ネットワークにも ETH が必要です。",
