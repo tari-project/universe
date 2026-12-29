@@ -521,6 +521,9 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             commands::clipboard_needs_webview,
             commands::discard_unreadable_wallet_config,
+            commands::list_orphaned_wallet_candidates,
+            commands::unlock_orphaned_wallet_candidates,
+            commands::restore_orphaned_wallet_candidate,
             commands::download_and_start_installer,
             commands::exit_application,
             commands::get_app_in_memory_config,
